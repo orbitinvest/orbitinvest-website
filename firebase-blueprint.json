@@ -1,0 +1,2170 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Customer profile and account status linked to Firebase Authentication UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "emailVerified": { "type": "boolean" },
+        "emailVerificationMethod": { "type": "string", "enum": ["otp", "firebase_link", "oauth"] },
+        "emailVerificationProof": { "type": "string", "maxLength": 70, "pattern": "^v1\\.[0-9a-f]{64}$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"]
+        },
+        "withdrawalAccessApproved": { "type": "boolean" },
+        "withdrawalAccessUpdatedAt": { "type": "string", "format": "date-time" },
+        "withdrawalAccessUpdatedBy": { "type": "string", "maxLength": 128 },
+        "withdrawalAccessNote": { "type": "string", "maxLength": 500 },
+        "legacyUserId": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "phone", "emailVerified", "status", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized administrator identity document verified by Firestore Security Rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "totpEnabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "totpEnabled", "status", "createdAt", "updatedAt"]
+    },
+    "SystemAdminConfig": {
+      "title": "SystemAdminConfig",
+      "description": "Sanitized platform administration metadata (no raw passcodes or secrets stored in client-readable docs).",
+      "type": "object",
+      "properties": {
+        "totpEnabled": { "type": "boolean" },
+        "authMode": { "type": "string", "enum": ["firebase_auth_mfa"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totpEnabled", "authMode", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Public homepage branding, copy, logo reference, and customer support details.",
+      "type": "object",
+      "properties": {
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "logoId": { "type": "string", "maxLength": 128 },
+        "heroTitle": { "type": "string", "maxLength": 300 },
+        "heroSubtitle": { "type": "string", "maxLength": 1200 },
+        "aboutTitle": { "type": "string", "maxLength": 300 },
+        "aboutBody": { "type": "string", "maxLength": 4000 },
+        "supportEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "supportPhone": { "type": "string", "maxLength": 40 },
+        "supportHours": { "type": "string", "maxLength": 120 },
+        "officeAddress": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyName", "tagline", "heroTitle", "heroSubtitle", "aboutTitle", "aboutBody", "supportEmail", "supportPhone", "supportHours", "officeAddress", "updatedAt"]
+    },
+    "PublicLogo": {
+      "title": "PublicLogo",
+      "description": "Spark-compatible size-capped company logo payload stored in Firestore without requiring Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "logoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "sizeBytes": { "type": "integer" },
+        "dataBase64": { "type": "string", "maxLength": 750000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logoId", "filename", "mimeType", "sizeBytes", "dataBase64", "updatedAt"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Administrator-configured deposit payment instructions (bank transfer and Bitcoin BTC).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "methodType": { "type": "string", "enum": ["bank_transfer", "bitcoin", "usdt"] },
+        "networkCode": { "type": "string", "maxLength": 40 },
+        "isEnabled": { "type": "boolean" },
+        "bankName": { "type": "string", "maxLength": 160 },
+        "accountHolder": { "type": "string", "maxLength": 160 },
+        "accountNumber": { "type": "string", "maxLength": 120 },
+        "accountCurrency": { "type": "string", "maxLength": 16 },
+        "walletAddress": { "type": "string", "maxLength": 128 },
+        "walletNetwork": { "type": "string", "maxLength": 120 },
+        "confirmationsRequired": { "type": "integer" },
+        "minAmountCents": { "type": "integer" },
+        "maxAmountCents": { "type": "integer" },
+        "processingTimeLabel": { "type": "string", "maxLength": 100 },
+        "supportsDeposit": { "type": "boolean" },
+        "supportsWithdrawal": { "type": "boolean" },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "isEnabled", "instructions", "updatedAt"]
+    },
+    "InvestmentPlan": {
+      "title": "InvestmentPlan",
+      "description": "Investment option or strategy definition (Tesla TMS, SpaceX OMP, Combined CMBX, and 8 STRAT_* plans).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "categoryGroup": { "type": "string", "enum": ["tesla", "spacex", "combined", "strategy"] },
+        "sortOrder": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 2000 },
+        "objective": { "type": "string", "maxLength": 1500 },
+        "explanation": { "type": "string", "maxLength": 3000 },
+        "minAmountCents": { "type": "integer" },
+        "maxAmountCents": { "type": "integer" },
+        "durationDays": { "type": "integer" },
+        "durationLabel": { "type": "string", "maxLength": 100 },
+        "feeBps": { "type": "integer" },
+        "riskLevel": { "type": "string", "maxLength": 60 },
+        "riskDisclosure": { "type": "string", "maxLength": 2000 },
+        "termsSummary": { "type": "string", "maxLength": 2000 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "subtitle", "categoryGroup", "sortOrder", "description", "objective", "explanation", "minAmountCents", "maxAmountCents", "durationDays", "durationLabel", "feeBps", "riskLevel", "riskDisclosure", "termsSummary", "isActive", "updatedAt"]
+    },
+    "CombinedAllocationPreset": {
+      "title": "CombinedAllocationPreset",
+      "description": "Combined Tesla + SpaceX dual-equity weighting preset with basis points summing to 10,000.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "teslaBps": { "type": "integer" },
+        "spacexBps": { "type": "integer" },
+        "isCustom": { "type": "boolean" },
+        "feeBps": { "type": "integer" },
+        "minAmountCents": { "type": "integer" },
+        "maxAmountCents": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 1500 },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "teslaBps", "spacexBps", "isCustom", "feeBps", "minAmountCents", "maxAmountCents", "description", "isActive", "sortOrder", "updatedAt"]
+    },
+    "StrategyProfile": {
+      "title": "StrategyProfile",
+      "description": "Structured investment strategy rules and rebalancing metadata.",
+      "type": "object",
+      "properties": {
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "strategyNumber": { "type": "integer" },
+        "strategyType": { "type": "string", "maxLength": 120 },
+        "objectiveSummary": { "type": "string", "maxLength": 1500 },
+        "allocationRules": { "type": "object" },
+        "applicableCompanies": { "type": "array" },
+        "rebalanceCadence": { "type": "string", "maxLength": 100 },
+        "feeBreakdown": { "type": "object" },
+        "benchmarkNote": { "type": "string", "maxLength": 1500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planCode", "strategyNumber", "strategyType", "objectiveSummary", "allocationRules", "applicableCompanies", "rebalanceCadence", "feeBreakdown", "benchmarkNote", "updatedAt"]
+    },
+    "CustomerCashAccount": {
+      "title": "CustomerCashAccount",
+      "description": "Authoritative integer-cent cash account balance. Read-only for customers; mutated atomically by admins only.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "availableCents": { "type": "integer" },
+        "reservedCents": { "type": "integer" },
+        "totalDepositedCents": { "type": "integer" },
+        "totalWithdrawnCents": { "type": "integer" },
+        "totalFeesCents": { "type": "integer" },
+        "realizedPnlCents": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "availableCents", "reservedCents", "totalDepositedCents", "totalWithdrawnCents", "totalFeesCents", "realizedPnlCents", "updatedAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Customer deposit submission requiring administrator verification before updating balances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "depositReference": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "amountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["bank_transfer", "bitcoin", "usdt"] },
+        "networkCode": { "type": "string", "enum": ["BANK_WIRE", "BTC_MAINNET", "TRC20", "ERC20", "BEP20"] },
+        "assetSymbol": { "type": "string", "enum": ["USD", "BTC", "USDT"] },
+        "transactionRef": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "senderWalletAddress": { "type": "string", "maxLength": 160 },
+        "receivingTargetSnapshot": { "type": "string", "maxLength": 2000 },
+        "tokenContractAddress": { "type": "string", "maxLength": 128 },
+        "receiptId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptOriginalName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "receiptMime": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"] },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "REVERSED"] },
+        "lifecycleStatus": {
+          "type": "string",
+          "enum": [
+            "INITIATED",
+            "AWAITING_PAYMENT",
+            "PAYMENT_SUBMITTED",
+            "PENDING_VERIFICATION",
+            "UNDER_REVIEW",
+            "ADDITIONAL_INFO_REQUIRED",
+            "PENDING_BLOCKCHAIN_CONFIRMATION",
+            "CONFIRMED",
+            "VERIFIED",
+            "CREDITED",
+            "REJECTED",
+            "EXPIRED",
+            "FAILED",
+            "REVERSED"
+          ]
+        },
+        "reconciliationStatus": { "type": "string", "enum": ["pending_verification", "reconciled", "rejected", "reversed"] },
+        "flaggedSuspicious": { "type": "boolean" },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "planCode", "amountCents", "feeCents", "paymentMethod", "transactionRef", "receiptId", "receiptOriginalName", "receiptMime", "status", "reconciliationStatus", "createdAt"]
+    },
+    "DepositReceipt": {
+      "title": "DepositReceipt",
+      "description": "Size-capped receipt file payload stored in Firestore (Spark plan without Firebase Storage).",
+      "type": "object",
+      "properties": {
+        "receiptId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "depositId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originalName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "application/pdf"] },
+        "sizeBytes": { "type": "integer" },
+        "dataBase64": { "type": "string", "maxLength": 750000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["receiptId", "depositId", "userId", "originalName", "mimeType", "sizeBytes", "dataBase64", "createdAt"]
+    },
+    "OrderRequest": {
+      "title": "OrderRequest",
+      "description": "Customer-submitted investment order mandate in pending_execution status requiring administrator approval & atomic transaction execution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderKind": { "type": "string", "enum": ["single", "combined", "strategy"] },
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex", "dual"] },
+        "presetCode": { "type": "string", "maxLength": 64 },
+        "portfolioName": { "type": "string", "maxLength": 120 },
+        "requestedAmountCents": { "type": "integer" },
+        "teslaBps": { "type": "integer" },
+        "spacexBps": { "type": "integer" },
+        "cashReserveBps": { "type": "integer" },
+        "cadence": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending_execution", "executed", "rejected", "cancelled"] },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "orderKind", "planCode", "companyId", "requestedAmountCents", "teslaBps", "spacexBps", "cashReserveBps", "status", "idempotencyKey", "createdAt"]
+    },
+    "Withdrawal": {
+      "title": "Withdrawal",
+      "description": "Customer withdrawal request processed atomically by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amountCents": { "type": "integer" },
+        "destination": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "reconciliationStatus": { "type": "string", "enum": ["pending", "reconciled", "rejected"] },
+        "reference": { "type": "string", "maxLength": 120 },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "amountCents", "destination", "status", "reconciliationStatus", "reference", "createdAt"]
+    },
+    "Investment": {
+      "title": "Investment",
+      "description": "Verified investment contract created atomically by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "depositId": { "type": "string", "maxLength": 128 },
+        "orderRequestId": { "type": "string", "maxLength": 128 },
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "portfolioType": { "type": "string", "enum": ["tesla", "spacex", "combined", "strategy", "cash"] },
+        "principalCents": { "type": "integer" },
+        "accruedProfitCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "sharesMicro": { "type": "integer" },
+        "entryPriceCents": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "matured", "completed", "closed"] },
+        "reconciliationStatus": { "type": "string", "enum": ["reconciled", "pending_custody", "closed"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "maturityAt": { "type": "string", "format": "date-time" },
+        "maturityTimestamp": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "superAdminCompletedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "planCode", "portfolioType", "principalCents", "accruedProfitCents", "feeCents", "sharesMicro", "status", "reconciliationStatus", "startedAt"]
+    },
+    "CustomerHolding": {
+      "title": "CustomerHolding",
+      "description": "Normalized Tesla/SpaceX equity sleeve position (micro-shares and integer cents).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "symbol": { "type": "string", "maxLength": 20 },
+        "portfolioType": { "type": "string", "enum": ["tesla", "spacex", "combined", "strategy"] },
+        "planCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "combinedPortfolioId": { "type": "string", "maxLength": 128 },
+        "strategySubscriptionId": { "type": "string", "maxLength": 128 },
+        "sharesMicro": { "type": "integer" },
+        "avgCostCents": { "type": "integer" },
+        "costBasisCents": { "type": "integer" },
+        "realizedPnlCents": { "type": "integer" },
+        "reconciliationStatus": { "type": "string", "enum": ["reconciled", "pending_custody", "closed"] },
+        "custodyRef": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "companyId", "portfolioType", "planCode", "sharesMicro", "costBasisCents", "realizedPnlCents", "reconciliationStatus", "createdAt", "updatedAt"]
+    },
+    "CombinedPortfolio": {
+      "title": "CombinedPortfolio",
+      "description": "Dual-equity Tesla + SpaceX portfolio split by exact basis points.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "planCode": { "type": "string", "maxLength": 64 },
+        "presetCode": { "type": "string", "maxLength": 64 },
+        "portfolioName": { "type": "string", "maxLength": 160 },
+        "teslaBps": { "type": "integer" },
+        "spacexBps": { "type": "integer" },
+        "totalInvestedCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAllocatedCents": { "type": "integer" },
+        "teslaAllocatedCents": { "type": "integer" },
+        "spacexAllocatedCents": { "type": "integer" },
+        "teslaSharesMicro": { "type": "integer" },
+        "spacexSharesMicro": { "type": "integer" },
+        "teslaAvgPriceCents": { "type": "integer" },
+        "spacexAvgPriceCents": { "type": "integer" },
+        "realizedPnlCents": { "type": "integer" },
+        "reconciliationStatus": { "type": "string", "enum": ["reconciled", "pending_custody", "closed"] },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerEmail", "planCode", "presetCode", "portfolioName", "teslaBps", "spacexBps", "totalInvestedCents", "feeCents", "netAllocatedCents", "teslaAllocatedCents", "spacexAllocatedCents", "teslaSharesMicro", "spacexSharesMicro", "realizedPnlCents", "reconciliationStatus", "status", "createdAt", "updatedAt"]
+    },
+    "StrategySubscription": {
+      "title": "StrategySubscription",
+      "description": "Customer allocation subscribed to one of the 8 structured investment strategies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planCode": { "type": "string", "maxLength": 64 },
+        "strategyName": { "type": "string", "maxLength": 160 },
+        "allocatedCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAllocatedCents": { "type": "integer" },
+        "teslaBps": { "type": "integer" },
+        "spacexBps": { "type": "integer" },
+        "cashReserveBps": { "type": "integer" },
+        "cadence": { "type": "string", "maxLength": 80 },
+        "trancheCount": { "type": "integer" },
+        "tranchesExecuted": { "type": "integer" },
+        "realizedPnlCents": { "type": "integer" },
+        "reconciliationStatus": { "type": "string", "enum": ["reconciled", "pending_custody", "closed"] },
+        "status": { "type": "string", "enum": ["active", "paused", "closed"] },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "planCode", "strategyName", "allocatedCents", "feeCents", "netAllocatedCents", "teslaBps", "spacexBps", "cashReserveBps", "cadence", "trancheCount", "tranchesExecuted", "realizedPnlCents", "reconciliationStatus", "status", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable cash ledger entry created atomically during admin settlement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["deposit", "investment", "profit", "loss", "withdrawal"] },
+        "planCode": { "type": "string", "maxLength": 64 },
+        "amountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "direction": { "type": "string", "enum": ["credit", "debit"] },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "reconciliationStatus": { "type": "string", "enum": ["pending", "reconciled", "rejected"] },
+        "reference": { "type": "string", "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "amountCents", "feeCents", "direction", "status", "reconciliationStatus", "reference", "description", "createdAt"]
+    },
+    "InvestmentTransaction": {
+      "title": "InvestmentTransaction",
+      "description": "Immutable equity allocation and custody execution ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "holdingId": { "type": "string", "maxLength": 128 },
+        "combinedPortfolioId": { "type": "string", "maxLength": 128 },
+        "strategySubscriptionId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex", "dual"] },
+        "symbol": { "type": "string", "maxLength": 20 },
+        "planCode": { "type": "string", "maxLength": 64 },
+        "txType": { "type": "string", "maxLength": 64 },
+        "direction": { "type": "string", "enum": ["buy", "sell", "credit", "debit", "allocate"] },
+        "grossAmountCents": { "type": "integer" },
+        "feeCents": { "type": "integer" },
+        "netAmountCents": { "type": "integer" },
+        "sharesDeltaMicro": { "type": "integer" },
+        "executionPriceCents": { "type": "integer" },
+        "teslaBps": { "type": "integer" },
+        "spacexBps": { "type": "integer" },
+        "reconciliationStatus": { "type": "string", "enum": ["reconciled", "pending_custody", "closed"] },
+        "externalPaymentRef": { "type": "string", "maxLength": 120 },
+        "brokerageCustodyRef": { "type": "string", "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "txType", "direction", "grossAmountCents", "feeCents", "netAmountCents", "sharesDeltaMicro", "reconciliationStatus", "description", "createdAt"]
+    },
+    "IdempotencyRecord": {
+      "title": "IdempotencyRecord",
+      "description": "Tracks executed financial transaction keys to prevent double processing.",
+      "type": "object",
+      "properties": {
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scope": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "resultSummary": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["idempotencyKey", "scope", "userId", "resultSummary", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Account-scoped or broadcast platform notification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "isBroadcast": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "severity": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "isBroadcast", "title", "message", "severity", "isRead", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer or visitor support request and administrator response.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "subject", "message", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actor": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actor", "action", "targetType", "details", "createdAt"]
+    },
+    "IntelligenceCorrection": {
+      "title": "IntelligenceCorrection",
+      "description": "Audit trail of admin CMS corrections to financial research records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableName": { "type": "string", "maxLength": 80 },
+        "recordId": { "type": "string", "maxLength": 128 },
+        "fieldName": { "type": "string", "maxLength": 80 },
+        "previousValue": { "type": "string", "maxLength": 2000 },
+        "newValue": { "type": "string", "maxLength": 2000 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "adminActor": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tableName", "recordId", "fieldName", "reason", "adminActor", "createdAt"]
+    },
+    "CompanyProfile": {
+      "title": "CompanyProfile",
+      "description": "Company profile metadata for Tesla (TSLA) and SpaceX (SPCX).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["tesla", "spacex"] },
+        "name": { "type": "string", "maxLength": 200 },
+        "listingStatus": { "type": "string", "enum": ["public", "private"] },
+        "tickerOrStatus": { "type": "string", "maxLength": 120 },
+        "ipoSymbol": { "type": "string", "maxLength": 20 },
+        "ipoExchange": { "type": "string", "maxLength": 40 },
+        "cik": { "type": "string", "maxLength": 20 },
+        "headquarters": { "type": "string", "maxLength": 200 },
+        "foundedYear": { "type": "string", "maxLength": 20 },
+        "leadership": { "type": "string", "maxLength": 300 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "operationsOverview": { "type": "string", "maxLength": 2000 },
+        "disclosureNote": { "type": "string", "maxLength": 2000 },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "listingStatus", "tickerOrStatus", "headquarters", "foundedYear", "leadership", "summary", "operationsOverview", "disclosureNote", "publicationStatus", "updatedAt"]
+    },
+    "CompanyIpoInfo": {
+      "title": "CompanyIpoInfo",
+      "description": "IPO metadata per company (Tesla & SpaceX).",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "exchange": { "type": "string", "maxLength": 40 },
+        "ticker": { "type": "string", "maxLength": 20 },
+        "ipoDate": { "type": "string", "maxLength": 40 },
+        "pricingDate": { "type": "string", "maxLength": 40 },
+        "ipoPriceCents": { "type": "integer" },
+        "ipoPriceDisplay": { "type": "string", "maxLength": 120 },
+        "sharesOffered": { "type": "number" },
+        "greenshoeShares": { "type": "number" },
+        "grossProceedsUsd": { "type": "number" },
+        "impliedIpoValuationUsd": { "type": "number" },
+        "underwriters": { "type": "string", "maxLength": 500 },
+        "s1FilingDate": { "type": "string", "maxLength": 40 },
+        "prospectusUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "exchange", "ticker", "ipoDate", "ipoPriceCents", "ipoPriceDisplay", "verificationStatus", "updatedAt"]
+    },
+    "CompanyShareInfo": {
+      "title": "CompanyShareInfo",
+      "description": "Share structure and split history per company.",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "ticker": { "type": "string", "maxLength": 20 },
+        "exchange": { "type": "string", "maxLength": 40 },
+        "cik": { "type": "string", "maxLength": 20 },
+        "ein": { "type": "string", "maxLength": 30 },
+        "shareClass": { "type": "string", "maxLength": 160 },
+        "votingRights": { "type": "string", "maxLength": 300 },
+        "sharesOutstanding": { "type": "number" },
+        "sharesOutstandingAsOf": { "type": "string", "maxLength": 60 },
+        "floatShares": { "type": "number" },
+        "parValue": { "type": "string", "maxLength": 40 },
+        "splitHistory": { "type": "array" },
+        "dividendPolicy": { "type": "string", "maxLength": 300 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "ticker", "exchange", "shareClass", "votingRights", "splitHistory", "dividendPolicy", "sourceName", "sourceUrl", "verificationStatus", "updatedAt"]
+    },
+    "CompanyDevelopment": {
+      "title": "CompanyDevelopment",
+      "description": "Company operational or regulatory development record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "maxLength": 120 },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] }
+      },
+      "required": ["id", "companyId", "title", "category", "eventDate", "summary", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus"]
+    },
+    "CompanyAnnouncement": {
+      "title": "CompanyAnnouncement",
+      "description": "Official announcement or SEC filing news record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "announcementDate": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "category": { "type": "string", "maxLength": 120 },
+        "isOfficialCommunication": { "type": "boolean" },
+        "externalId": { "type": "string", "maxLength": 200 },
+        "fetchedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "title", "announcementDate", "summary", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus"]
+    },
+    "CompanyFinancial": {
+      "title": "CompanyFinancial",
+      "description": "Summary financial KPI record per company.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "metricLabel": { "type": "string", "maxLength": 200 },
+        "metricValue": { "type": "string", "maxLength": 200 },
+        "periodLabel": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "reportingPeriod": { "type": "string", "maxLength": 80 },
+        "filingDate": { "type": "string", "maxLength": 60 },
+        "formType": { "type": "string", "maxLength": 40 },
+        "fetchedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "metricLabel", "metricValue", "periodLabel", "notes", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus"]
+    },
+    "CompanyFinancialStatement": {
+      "title": "CompanyFinancialStatement",
+      "description": "XBRL / SEC financial statement line item (income, balance sheet, cash flow).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "statementType": { "type": "string", "enum": ["income", "balance_sheet", "cash_flow"] },
+        "fiscalPeriod": { "type": "string", "maxLength": 40 },
+        "fiscalYear": { "type": "integer" },
+        "formType": { "type": "string", "maxLength": 40 },
+        "periodEndDate": { "type": "string", "maxLength": 40 },
+        "filingDate": { "type": "string", "maxLength": 40 },
+        "lineCode": { "type": "string", "maxLength": 100 },
+        "lineLabel": { "type": "string", "maxLength": 200 },
+        "amountUsd": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "xbrlTag": { "type": "string", "maxLength": 200 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "statementType", "fiscalPeriod", "fiscalYear", "formType", "periodEndDate", "filingDate", "lineCode", "lineLabel", "amountUsd", "unit", "xbrlTag", "sourceName", "sourceUrl", "verificationStatus"]
+    },
+    "CompanyReport": {
+      "title": "CompanyReport",
+      "description": "Normalized annual/quarterly/prospectus/research company report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "reportCategory": { "type": "string", "maxLength": 60 },
+        "title": { "type": "string", "maxLength": 300 },
+        "formType": { "type": "string", "maxLength": 40 },
+        "fiscalPeriod": { "type": "string", "maxLength": 60 },
+        "filingDate": { "type": "string", "maxLength": 60 },
+        "accessionNumber": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "documentUrl": { "type": "string", "maxLength": 500 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "reportCategory", "title", "formType", "filingDate", "summary", "documentUrl", "sourceName", "verificationStatus"]
+    },
+    "SecFiling": {
+      "title": "SecFiling",
+      "description": "SEC EDGAR filing index entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "cik": { "type": "string", "maxLength": 20 },
+        "accessionNumber": { "type": "string", "maxLength": 64 },
+        "formType": { "type": "string", "maxLength": 40 },
+        "filingDate": { "type": "string", "maxLength": 40 },
+        "reportDate": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "documentUrl": { "type": "string", "maxLength": 500 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "fetchedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "cik", "accessionNumber", "formType", "filingDate", "reportDate", "description", "documentUrl", "sourceName"]
+    },
+    "ResearchReport": {
+      "title": "ResearchReport",
+      "description": "Curated research memorandum.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "title": { "type": "string", "maxLength": 300 },
+        "reportType": { "type": "string", "maxLength": 100 },
+        "publicationDate": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "isManualOverride": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "title", "reportType", "publicationDate", "summary", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus", "isManualOverride"]
+    },
+    "SpaceXValuation": {
+      "title": "SpaceXValuation",
+      "description": "Classified SpaceX valuation and funding round archive record (Categories A–E).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["spacex"] },
+        "classificationCode": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
+        "classificationLabel": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "maxLength": 300 },
+        "valuationUsd": { "type": "number" },
+        "sharePriceUsd": { "type": "number" },
+        "valuationDisplay": { "type": "string", "maxLength": 120 },
+        "sharePriceDisplay": { "type": "string", "maxLength": 120 },
+        "valuationDate": { "type": "string", "maxLength": 60 },
+        "roundName": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "isManualOverride": { "type": "boolean" },
+        "currency": { "type": "string", "maxLength": 16 },
+        "isOfficialDisclosure": { "type": "boolean" },
+        "fetchedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "classificationCode", "classificationLabel", "title", "valuationDisplay", "sharePriceDisplay", "valuationDate", "roundName", "notes", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus", "isManualOverride"]
+    },
+    "MajorInvestor": {
+      "title": "MajorInvestor",
+      "description": "Disclosed institutional, insider, and venture shareholder record for Tesla and SpaceX.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "investorName": { "type": "string", "maxLength": 200 },
+        "investorType": { "type": "string", "maxLength": 160 },
+        "investorCategory": { "type": "string", "maxLength": 80 },
+        "filingForm": { "type": "string", "maxLength": 60 },
+        "ownershipPercent": { "type": "string", "maxLength": 80 },
+        "sharesHeld": { "type": "number" },
+        "marketValueUsd": { "type": "number" },
+        "shareholdingOrValue": { "type": "string", "maxLength": 1000 },
+        "reportingDate": { "type": "string", "maxLength": 80 },
+        "sourceName": { "type": "string", "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "reported", "historical", "estimate", "not_disclosed"] },
+        "publicationStatus": { "type": "string", "enum": ["published", "draft"] },
+        "sortOrder": { "type": "integer" },
+        "isManualOverride": { "type": "boolean" },
+        "isCompletePosition": { "type": "boolean" },
+        "disclosureTier": { "type": "string", "maxLength": 40 },
+        "fetchedAt": { "type": "string", "maxLength": 60 },
+        "lastVerifiedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "investorName", "investorType", "ownershipPercent", "shareholdingOrValue", "reportingDate", "sourceName", "sourceUrl", "verificationStatus", "publicationStatus", "sortOrder"]
+    },
+    "InvestorOwnershipHistory": {
+      "title": "InvestorOwnershipHistory",
+      "description": "Historical ownership filing snapshots per investor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "investorId": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "investorName": { "type": "string", "maxLength": 200 },
+        "reportingDate": { "type": "string", "maxLength": 60 },
+        "filingForm": { "type": "string", "maxLength": 60 },
+        "accessionNumber": { "type": "string", "maxLength": 80 },
+        "sharesHeld": { "type": "number" },
+        "sharesDelta": { "type": "number" },
+        "ownershipPercent": { "type": "string", "maxLength": 60 },
+        "disclosureTier": { "type": "string", "maxLength": 40 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "investorName", "reportingDate", "filingForm", "ownershipPercent", "disclosureTier", "sourceUrl"]
+    },
+    "MarketQuote": {
+      "title": "MarketQuote",
+      "description": "Latest equity quote snapshot (TSLA / SPCX).",
+      "type": "object",
+      "properties": {
+        "symbol": { "type": "string", "minLength": 1, "maxLength": 20, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "exchange": { "type": "string", "maxLength": 40 },
+        "currency": { "type": "string", "maxLength": 16 },
+        "price": { "type": "number" },
+        "openPrice": { "type": "number" },
+        "highPrice": { "type": "number" },
+        "lowPrice": { "type": "number" },
+        "previousClose": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "changePercent": { "type": "number" },
+        "volume": { "type": "number" },
+        "marketCap": { "type": "number" },
+        "sharesOutstanding": { "type": "number" },
+        "marketStatus": { "type": "string", "maxLength": 40 },
+        "isMarketOpen": { "type": "boolean" },
+        "providerId": { "type": "string", "maxLength": 60 },
+        "providerTimestamp": { "type": "string", "maxLength": 60 },
+        "fetchedAt": { "type": "string", "maxLength": 60 },
+        "isStale": { "type": "boolean" },
+        "staleReason": { "type": "string", "maxLength": 300 },
+        "sourceAttribution": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["symbol", "companyId", "exchange", "currency", "marketStatus", "isMarketOpen", "providerId", "isStale", "sourceAttribution"]
+    },
+    "MarketPriceHistory": {
+      "title": "MarketPriceHistory",
+      "description": "Historical equity OHLCV bar.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "symbol": { "type": "string", "maxLength": 20 },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "tradeDate": { "type": "string", "maxLength": 40 },
+        "intervalType": { "type": "string", "maxLength": 20 },
+        "openPrice": { "type": "number" },
+        "highPrice": { "type": "number" },
+        "lowPrice": { "type": "number" },
+        "closePrice": { "type": "number" },
+        "volume": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 16 },
+        "providerId": { "type": "string", "maxLength": 60 },
+        "fetchedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "symbol", "companyId", "tradeDate", "intervalType", "openPrice", "highPrice", "lowPrice", "closePrice", "volume", "currency", "providerId"]
+    },
+    "MarketCapHistory": {
+      "title": "MarketCapHistory",
+      "description": "Official historical IPO and market capitalization snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "enum": ["tesla", "spacex"] },
+        "symbol": { "type": "string", "maxLength": 20 },
+        "recordDate": { "type": "string", "maxLength": 40 },
+        "sharePriceCents": { "type": "integer" },
+        "sharesOutstanding": { "type": "number" },
+        "marketCapUsd": { "type": "number" },
+        "sourceProvider": { "type": "string", "maxLength": 160 },
+        "isOfficialSnapshot": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "companyId", "symbol", "recordDate", "sharePriceCents", "marketCapUsd", "sourceProvider", "isOfficialSnapshot"]
+    },
+    "CurrencyRate": {
+      "title": "CurrencyRate",
+      "description": "Latest USD FX conversion rate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "baseCurrency": { "type": "string", "maxLength": 10 },
+        "quoteCurrency": { "type": "string", "maxLength": 10 },
+        "rate": { "type": "number" },
+        "providerId": { "type": "string", "maxLength": 60 },
+        "providerTimestamp": { "type": "string", "maxLength": 60 },
+        "fetchedAt": { "type": "string", "maxLength": 60 },
+        "isStale": { "type": "boolean" },
+        "staleReason": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "baseCurrency", "quoteCurrency", "rate", "providerId", "isStale"]
+    },
+    "CurrencyRateHistory": {
+      "title": "CurrencyRateHistory",
+      "description": "Historical daily FX conversion rate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "baseCurrency": { "type": "string", "maxLength": 10 },
+        "quoteCurrency": { "type": "string", "maxLength": 10 },
+        "rateDate": { "type": "string", "maxLength": 30 },
+        "rate": { "type": "number" },
+        "providerId": { "type": "string", "maxLength": 60 },
+        "fetchedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "baseCurrency", "quoteCurrency", "rateDate", "rate", "providerId"]
+    },
+    "DataProvider": {
+      "title": "DataProvider",
+      "description": "External market/regulatory data provider status (admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["active", "degraded", "rate_limited", "unconfigured"] },
+        "baseUrl": { "type": "string", "maxLength": 300 },
+        "rateLimitPerMin": { "type": "integer" },
+        "requestsWindowCount": { "type": "integer" },
+        "windowStartedAt": { "type": "string", "maxLength": 60 },
+        "lastSuccessAt": { "type": "string", "maxLength": 60 },
+        "lastErrorAt": { "type": "string", "maxLength": 60 },
+        "lastErrorMessage": { "type": "string", "maxLength": 500 },
+        "configPresent": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "name", "category", "status", "baseUrl", "rateLimitPerMin", "configPresent"]
+    },
+    "DataQualityWarning": {
+      "title": "DataQualityWarning",
+      "description": "Data quality monitoring alert (admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "companyId": { "type": "string", "maxLength": 30 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "sourceTable": { "type": "string", "maxLength": 80 },
+        "isResolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "resolvedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "severity", "category", "message", "isResolved", "createdAt"]
+    },
+    "SyncLog": {
+      "title": "SyncLog",
+      "description": "Provider synchronization execution log (admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobName": { "type": "string", "maxLength": 120 },
+        "providerId": { "type": "string", "maxLength": 64 },
+        "companyId": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["success", "failed", "skipped_rate_limit", "unconfigured"] },
+        "recordsProcessed": { "type": "integer" },
+        "recordsInserted": { "type": "integer" },
+        "recordsUpdated": { "type": "integer" },
+        "duplicatesSkipped": { "type": "integer" },
+        "recordsRejected": { "type": "integer" },
+        "recordsFailed": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "httpStatus": { "type": "integer" },
+        "errorMessage": { "type": "string", "maxLength": 1000 },
+        "startedAt": { "type": "string", "maxLength": 60 },
+        "completedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "jobName", "providerId", "status", "recordsProcessed", "recordsInserted", "recordsUpdated", "duplicatesSkipped", "durationMs", "startedAt", "completedAt"]
+    },
+    "PublicStateBundle": {
+      "title": "PublicStateBundle",
+      "description": "Pre-aggregated public read snapshot (bootstrap / intelligence) optimizing Spark Firestore daily read quotas.",
+      "type": "object",
+      "properties": {
+        "bundleId": { "type": "string", "enum": ["bootstrap", "intelligence"] },
+        "payload": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bundleId", "payload", "updatedAt"]
+    },
+    "TrustPremiumConfig": {
+      "title": "TrustPremiumConfig",
+      "description": "Administrator-controlled ORBITINVEST TRUST PREMIUM thresholds, eligibility, check-in, and ORBIT XP rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isEnabled": { "type": "boolean" },
+        "bronzeEnabled": { "type": "boolean" },
+        "silverEnabled": { "type": "boolean" },
+        "goldEnabled": { "type": "boolean" },
+        "bronzeThresholdCents": { "type": "integer" },
+        "silverThresholdCents": { "type": "integer" },
+        "goldThresholdCents": { "type": "integer" },
+        "qualificationCurrency": { "type": "string", "maxLength": 10 },
+        "eligibleSources": { "type": "array", "items": { "type": "string" } },
+        "maintainBalanceRequired": { "type": "boolean" },
+        "minHoldingDays": { "type": "integer" },
+        "membershipValidityDays": { "type": "integer" },
+        "renewalRequired": { "type": "boolean" },
+        "gracePeriodDays": { "type": "integer" },
+        "checkinEnabled": { "type": "boolean" },
+        "checkinDailyXp": { "type": "integer" },
+        "checkinStreakBonusEnabled": { "type": "boolean" },
+        "checkinStreakBonusEveryDays": { "type": "integer" },
+        "checkinStreakBonusXp": { "type": "integer" },
+        "checkinTimezone": { "type": "string", "maxLength": 64 },
+        "xpEnabled": { "type": "boolean" },
+        "xpDailyCap": { "type": "integer" },
+        "xpExpiryDays": { "type": "integer" },
+        "xpRedemptionEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "isEnabled", "bronzeThresholdCents", "silverThresholdCents", "goldThresholdCents", "qualificationCurrency", "checkinTimezone", "updatedAt"]
+    },
+    "TrustPremiumMembership": {
+      "title": "TrustPremiumMembership",
+      "description": "Customer verified Trust Premium membership state (server/admin authoritative only).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "currentTier": { "type": "string", "enum": ["NONE", "BRONZE", "SILVER", "GOLD"] },
+        "status": { "type": "string", "enum": ["not_qualified", "active", "grace_period", "expired", "suspended", "manual_override"] },
+        "verifiedQualifyingCents": { "type": "integer" },
+        "isManualOverride": { "type": "boolean" },
+        "manualOverrideTier": { "type": "string", "enum": ["NONE", "BRONZE", "SILVER", "GOLD"] },
+        "manualOverrideReason": { "type": "string", "maxLength": 500 },
+        "qualifiedAt": { "type": "string", "maxLength": 60 },
+        "expiresAt": { "type": "string", "maxLength": 60 },
+        "graceUntil": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["userId", "currentTier", "status", "verifiedQualifyingCents", "isManualOverride", "updatedAt"]
+    },
+    "TrustPremiumBenefit": {
+      "title": "TrustPremiumBenefit",
+      "description": "Configurable Trust Premium tier benefits and platform/service fee discounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD"] },
+        "code": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "benefitType": { "type": "string", "enum": ["tx_fee_discount", "service_fee_discount", "priority_support", "campaign_access", "vip_privilege", "custom"] },
+        "valuePercent": { "type": "number" },
+        "isEnabled": { "type": "boolean" },
+        "sortOrder": { "type": "integer" }
+      },
+      "required": ["id", "tier", "code", "title", "description", "benefitType", "valuePercent", "isEnabled"]
+    },
+    "TrustPremiumHistory": {
+      "title": "TrustPremiumHistory",
+      "description": "Immutable tier upgrade, downgrade, expiration, and override audit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "previousTier": { "type": "string", "enum": ["NONE", "BRONZE", "SILVER", "GOLD"] },
+        "newTier": { "type": "string", "enum": ["NONE", "BRONZE", "SILVER", "GOLD"] },
+        "previousStatus": { "type": "string", "maxLength": 32 },
+        "newStatus": { "type": "string", "maxLength": 32 },
+        "verifiedQualifyingCents": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "actor": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "eventType", "previousTier", "newTier", "newStatus", "verifiedQualifyingCents", "reason", "actor", "createdAt"]
+    },
+    "OrbitXpAccount": {
+      "title": "OrbitXpAccount",
+      "description": "Customer ORBIT XP loyalty ledger account (server/admin write-only).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "balanceXp": { "type": "integer" },
+        "lifetimeEarnedXp": { "type": "integer" },
+        "lifetimeRedeemedXp": { "type": "integer" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["userId", "balanceXp", "lifetimeEarnedXp", "lifetimeRedeemedXp", "updatedAt"]
+    },
+    "OrbitXpTransaction": {
+      "title": "OrbitXpTransaction",
+      "description": "Immutable ORBIT XP credit/debit/expire ledger entries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "direction": { "type": "string", "enum": ["credit", "debit", "expire"] },
+        "activityCode": { "type": "string", "maxLength": 64 },
+        "xpAmount": { "type": "integer" },
+        "balanceAfterXp": { "type": "integer" },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "direction", "activityCode", "xpAmount", "balanceAfterXp", "idempotencyKey", "description", "createdAt"]
+    },
+    "DailyCheckIn": {
+      "title": "DailyCheckIn",
+      "description": "Server-authoritative daily check-in attendance records.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "checkinDate": { "type": "string", "maxLength": 16 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "streakCount": { "type": "integer" },
+        "xpAwarded": { "type": "integer" },
+        "bonusXp": { "type": "integer" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "userId", "checkinDate", "timezone", "streakCount", "xpAwarded", "bonusXp", "createdAt"]
+    },
+    "TrustPremiumCampaign": {
+      "title": "TrustPremiumCampaign",
+      "description": "Promotional loyalty campaigns and tier announcements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "category": { "type": "string", "enum": ["campaign", "announcement"] },
+        "rewardType": { "type": "string", "enum": ["xp_bonus", "fee_waiver", "badge", "announcement"] },
+        "rewardXp": { "type": "integer" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "code", "title", "description", "category", "rewardType", "rewardXp", "isActive"]
+    },
+    "TrustPremiumNotification": {
+      "title": "TrustPremiumNotification",
+      "description": "Trust Premium membership, grace period, and loyalty notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "isBroadcast": { "type": "boolean" },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "title", "message", "isRead", "createdAt"]
+    },
+    "TrustPremiumAuditLog": {
+      "title": "TrustPremiumAuditLog",
+      "description": "Immutable administrative and security audit log for Trust Premium rules and overrides.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actor": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "actor", "action", "targetType", "targetId", "createdAt"]
+    },
+    "DepositRules": {
+      "title": "DepositRules",
+      "description": "Super Admin configured deposit limits and verification controls with auto-credit strictly disabled.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minDepositCents": { "type": "integer" },
+        "maxDepositCents": { "type": "integer" },
+        "dailyLimitCents": { "type": "integer" },
+        "monthlyLimitCents": { "type": "integer" },
+        "requestExpiryMinutes": { "type": "integer" },
+        "requireReceiptUpload": { "type": "boolean" },
+        "requireTxReference": { "type": "boolean" },
+        "btcConfirmationsRequired": { "type": "integer" },
+        "autoCreditEnabled": { "type": "boolean" },
+        "bankProcessingNote": { "type": "string", "maxLength": 500 },
+        "btcProcessingNote": { "type": "string", "maxLength": 500 },
+        "usdtProcessingNote": { "type": "string", "maxLength": 500 },
+        "verificationMode": { "type": "string", "enum": ["manual", "hybrid_explorer"] },
+        "suspiciousThresholdCents": { "type": "integer" },
+        "requireAdditionalInfoAboveCents": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "minDepositCents", "maxDepositCents", "requireReceiptUpload", "requireTxReference", "btcConfirmationsRequired", "autoCreditEnabled", "updatedAt"]
+    },
+    "BankDepositAccount": {
+      "title": "BankDepositAccount",
+      "description": "Super Admin managed receiving bank transfer account for ORBITINVEST DEPOSIT CENTER.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bankName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "accountHolder": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "accountNumber": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "routingOrSwift": { "type": "string", "maxLength": 80 },
+        "bankCountry": { "type": "string", "maxLength": 80 },
+        "accountType": { "type": "string", "maxLength": 60 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 16 },
+        "minAmountCents": { "type": "integer" },
+        "maxAmountCents": { "type": "integer" },
+        "processingTimeLabel": { "type": "string", "maxLength": 100 },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "isActive": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "isArchived": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "bankName", "accountHolder", "accountNumber", "currency", "instructions", "isActive", "isDefault", "isArchived", "updatedAt"]
+    },
+    "CryptoDepositNetwork": {
+      "title": "CryptoDepositNetwork",
+      "description": "Super Admin configured receiving crypto wallet and network rules (BTC_MAINNET, USDT TRC20/ERC20/BEP20).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["BTC_MAINNET", "USDT_TRC20", "USDT_ERC20", "USDT_BEP20"] },
+        "methodType": { "type": "string", "enum": ["bitcoin", "usdt"] },
+        "assetSymbol": { "type": "string", "enum": ["BTC", "USDT"] },
+        "networkCode": { "type": "string", "enum": ["BTC_MAINNET", "TRC20", "ERC20", "BEP20"] },
+        "networkLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "receivingWalletAddress": { "type": "string", "maxLength": 128 },
+        "tokenContractAddress": { "type": "string", "maxLength": 128 },
+        "requiredConfirmations": { "type": "integer" },
+        "minAmountCents": { "type": "integer" },
+        "maxAmountCents": { "type": "integer" },
+        "processingTimeLabel": { "type": "string", "maxLength": 100 },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "networkWarning": { "type": "string", "maxLength": 1000 },
+        "isEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "methodType", "assetSymbol", "networkCode", "networkLabel", "requiredConfirmations", "minAmountCents", "maxAmountCents", "instructions", "networkWarning", "isEnabled", "updatedAt"]
+    },
+    "DepositConfigHistory": {
+      "title": "DepositConfigHistory",
+      "description": "Immutable change log for bank accounts, BTC/USDT wallets, and deposit rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "configType": { "type": "string", "maxLength": 60 },
+        "configKey": { "type": "string", "maxLength": 80 },
+        "actor": { "type": "string", "maxLength": 128 },
+        "changeSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "configType", "configKey", "actor", "changeSummary", "createdAt"]
+    },
+    "DepositAuditLog": {
+      "title": "DepositAuditLog",
+      "description": "Immutable Deposit Center verification, reversal, compliance, and webhook audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "depositId": { "type": "string", "maxLength": 128 },
+        "actor": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 80 },
+        "previousStatus": { "type": "string", "maxLength": 60 },
+        "newStatus": { "type": "string", "maxLength": 60 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actor", "actorRole", "action", "createdAt"]
+    },
+    "WithdrawalFeeConfig": {
+      "title": "WithdrawalFeeConfig",
+      "description": "Versioned Super Admin withdrawal service fee schedule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "isActive": { "type": "boolean" },
+        "serviceFeePercentBps": { "type": "integer" },
+        "flatFeeCents": { "type": "integer" },
+        "minFeeCents": { "type": "integer" },
+        "maxFeeCents": { "type": "integer" },
+        "deductFromPayoutAllowed": { "type": "boolean" },
+        "separatePaymentAllowed": { "type": "boolean" },
+        "bankTransferAllowed": { "type": "boolean" },
+        "bitcoinAllowed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "versionNumber", "name", "isActive", "serviceFeePercentBps", "flatFeeCents", "minFeeCents", "maxFeeCents", "createdAt", "updatedAt"]
+    },
+    "WithdrawalEligibilityRule": {
+      "title": "WithdrawalEligibilityRule",
+      "description": "Super Admin withdrawal limits, cool-off, maturity, and verification eligibility rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "minWithdrawalCents": { "type": "integer" },
+        "maxPerTxCents": { "type": "integer" },
+        "maxDailyCents": { "type": "integer" },
+        "maxMonthlyCents": { "type": "integer" },
+        "maxDailyCount": { "type": "integer" },
+        "coolOffMinutes": { "type": "integer" },
+        "holdingMaturityDays": { "type": "integer" },
+        "requireEmailVerified": { "type": "boolean" },
+        "allowUnrealizedProfit": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "minWithdrawalCents", "maxPerTxCents", "maxDailyCents", "maxMonthlyCents", "maxDailyCount", "allowUnrealizedProfit", "updatedAt"]
+    },
+    "WithdrawalDestination": {
+      "title": "WithdrawalDestination",
+      "description": "Saved customer bank or Bitcoin payout destination (masked on public/list projections).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "methodType": { "type": "string", "enum": ["bank_transfer", "bitcoin"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "accountHolder": { "type": "string", "maxLength": 120 },
+        "maskedTarget": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "walletNetwork": { "type": "string", "maxLength": 80 },
+        "isDefault": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "methodType", "label", "maskedTarget", "isDefault", "isActive", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Full 10-status ORBITINVEST WITHDRAWAL CENTER request with service fee quote and payout governance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reference": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "methodType": { "type": "string", "enum": ["bank_transfer", "bitcoin"] },
+        "destinationSummary": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "grossAmountCents": { "type": "integer" },
+        "serviceFeeCents": { "type": "integer" },
+        "netPayoutCents": { "type": "integer" },
+        "feePaymentMode": { "type": "string", "enum": ["deduct_from_payout", "separate_payment"] },
+        "feePaymentStatus": { "type": "string", "enum": ["not_required", "pending_receipt", "submitted", "verified", "rejected"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "SUBMITTED",
+            "PENDING_ADMIN_APPROVAL",
+            "PENDING_FEE_VERIFICATION",
+            "VERIFICATION_REQUIRED",
+            "APPROVED",
+            "PAYMENT_PROCESSING",
+            "COMPLETED",
+            "REJECTED",
+            "CANCELLED",
+            "FAILED",
+            "REVERSED"
+          ]
+        },
+        "payoutReference": { "type": "string", "maxLength": 140 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "eligibleCompletedInvestmentId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reference", "userId", "methodType", "destinationSummary", "grossAmountCents", "serviceFeeCents", "netPayoutCents", "feePaymentMode", "feePaymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "WithdrawalAuditLog": {
+      "title": "WithdrawalAuditLog",
+      "description": "Immutable administrative and security audit log for withdrawal approvals, fees, and webhook settlements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "withdrawalRequestId": { "type": "string", "maxLength": 128 },
+        "actor": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 80 },
+        "previousStatus": { "type": "string", "maxLength": 40 },
+        "newStatus": { "type": "string", "maxLength": 40 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actor", "actorRole", "action", "createdAt"]
+    },
+    "SiteContent": {
+      "title": "SiteContent",
+      "description": "Super Admin managed dynamic CMS text, banners, images, and links.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "section": { "type": "string", "maxLength": 80 },
+        "contentKey": { "type": "string", "maxLength": 120 },
+        "label": { "type": "string", "maxLength": 160 },
+        "content": { "type": "string", "maxLength": 15000 },
+        "contentType": { "type": "string", "enum": ["text", "richtext", "image", "link", "json"] },
+        "isPublished": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "section", "contentKey", "content", "contentType", "isPublished", "updatedBy", "updatedAt"]
+    },
+    "SiteFeature": {
+      "title": "SiteFeature",
+      "description": "Super Admin feature visibility flags.",
+      "type": "object",
+      "properties": {
+        "featureKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "enabled": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["featureKey", "title", "enabled", "description", "updatedBy", "updatedAt"]
+    },
+    "SiteContentRevision": {
+      "title": "SiteContentRevision",
+      "description": "Immutable CMS revision history for instant rollback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentId": { "type": "string", "maxLength": 128 },
+        "snapshot": { "type": "object" },
+        "changedBy": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "contentId", "snapshot", "changedBy", "reason", "createdAt"]
+    },
+    "SiteMedia": {
+      "title": "SiteMedia",
+      "description": "Platform image and branding assets stored in Firebase Storage (primary) with size-capped Firestore fallback metadata.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "filename": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"] },
+        "sizeBytes": { "type": "integer" },
+        "storageProvider": { "type": "string", "enum": ["firebase_storage", "firestore_fallback"] },
+        "storageUrl": { "type": "string", "maxLength": 2000 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "dataBase64": { "type": "string", "maxLength": 750000 },
+        "category": { "type": "string", "enum": ["logos", "backgrounds", "homepage", "investments", "dashboard", "ai_sections", "promotions"] },
+        "altText": { "type": "string", "maxLength": 240 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "filename", "mimeType", "sizeBytes", "uploadedBy", "createdAt"]
+    },
+    "SiteMediaSlot": {
+      "title": "SiteMediaSlot",
+      "description": "Published per-slot image, logo, background, and banner display configuration for the customer-facing platform.",
+      "type": "object",
+      "properties": {
+        "slotKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["logos", "backgrounds", "homepage", "investments", "dashboard", "ai_sections", "promotions"] },
+        "label": { "type": "string", "maxLength": 140 },
+        "enabled": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 760000 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "altText": { "type": "string", "maxLength": 240 },
+        "settings": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotKey", "category", "label", "enabled", "altText", "settings", "updatedBy", "updatedAt"]
+    },
+    "SiteMediaDraft": {
+      "title": "SiteMediaDraft",
+      "description": "Super Admin-only unpublished draft configuration for platform media slots prior to publishing.",
+      "type": "object",
+      "properties": {
+        "slotKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["logos", "backgrounds", "homepage", "investments", "dashboard", "ai_sections", "promotions"] },
+        "label": { "type": "string", "maxLength": 140 },
+        "enabled": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 760000 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "altText": { "type": "string", "maxLength": 240 },
+        "settings": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotKey", "category", "label", "enabled", "altText", "settings", "updatedBy", "updatedAt"]
+    },
+    "AiAssistant": {
+      "title": "AiAssistant",
+      "description": "Internal Super Admin-only ORBIT Admin Copilot configuration (Orbit AI and Orbit Intelligence permanently removed).",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "enum": ["orbit_admin_copilot"] },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "audience": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["draft", "published", "paused"] },
+        "killSwitch": { "type": "boolean" },
+        "activeVersionId": { "type": "string", "maxLength": 128 },
+        "draftVersionId": { "type": "string", "maxLength": 128 },
+        "publishedPrompt": { "type": "string", "maxLength": 15000 },
+        "publishedKnowledge": { "type": "string", "maxLength": 25000 },
+        "publishedEducation": { "type": "string", "maxLength": 25000 },
+        "allowedTools": { "type": "array" },
+        "disallowedActions": { "type": "array" },
+        "modelAlias": { "type": "string", "maxLength": 80 },
+        "temperature": { "type": "number" },
+        "maxOutputTokens": { "type": "integer" },
+        "dailyUserLimit": { "type": "integer" },
+        "requireDisclaimer": { "type": "boolean" },
+        "disclaimerText": { "type": "string", "maxLength": 600 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "maxLength": 60 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["key", "displayName", "audience", "status", "killSwitch", "activeVersionId", "publishedPrompt", "publishedKnowledge", "modelAlias", "temperature", "maxOutputTokens", "dailyUserLimit", "requireDisclaimer", "disclaimerText", "updatedBy", "updatedAt"]
+    },
+    "AiAssistantVersion": {
+      "title": "AiAssistantVersion",
+      "description": "Versioned draft/published prompts and safety rules for AI Command Centre.",
+      "type": "object",
+      "properties": {
+        "versionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assistantKey": { "type": "string", "enum": ["orbit_admin_copilot"] },
+        "versionNumber": { "type": "integer" },
+        "stage": { "type": "string", "enum": ["draft", "published", "archived"] },
+        "systemPrompt": { "type": "string", "maxLength": 15000 },
+        "knowledgeContent": { "type": "string", "maxLength": 25000 },
+        "educationContent": { "type": "string", "maxLength": 25000 },
+        "allowedTools": { "type": "array" },
+        "disallowedActions": { "type": "array" },
+        "modelAlias": { "type": "string", "maxLength": 80 },
+        "temperature": { "type": "number" },
+        "maxOutputTokens": { "type": "integer" },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "changeNote": { "type": "string", "maxLength": 1000 },
+        "sandboxTestSummary": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["versionId", "assistantKey", "versionNumber", "stage", "systemPrompt", "knowledgeContent", "modelAlias", "temperature", "maxOutputTokens", "authorUid", "changeNote", "createdAt"]
+    },
+    "AiAuditLog": {
+      "title": "AiAuditLog",
+      "description": "Immutable Super Admin AI governance audit log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "assistantKey": { "type": "string", "maxLength": 64 },
+        "versionId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "assistantKey", "action", "reason", "createdAt"]
+    },
+    "TrustPremiumLesson": {
+      "title": "TrustPremiumLesson",
+      "description": "Educational Trust Premium investor briefing module.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "contentBody": { "type": "string", "maxLength": 8000 },
+        "durationMinutes": { "type": "integer" },
+        "xpReward": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "isEnabled": { "type": "boolean" }
+      },
+      "required": ["id", "code", "title", "category", "summary", "contentBody", "xpReward", "isEnabled"]
+    },
+    "TrustPremiumLessonCompletion": {
+      "title": "TrustPremiumLessonCompletion",
+      "description": "Verified customer completion record for a Trust Premium educational lesson.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "lessonId": { "type": "string", "maxLength": 128 },
+        "xpAwarded": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "lessonId", "xpAwarded", "createdAt"]
+    },
+    "TrustPremiumCampaignClaim": {
+      "title": "TrustPremiumCampaignClaim",
+      "description": "Verified customer claim for an active Trust Premium campaign.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "xpAwarded": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "campaignId", "xpAwarded", "createdAt"]
+    },
+    "TrustPremiumReferral": {
+      "title": "TrustPremiumReferral",
+      "description": "Customer referral qualification and ORBIT XP reward tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerUserId": { "type": "string", "maxLength": 128 },
+        "referredEmail": { "type": "string", "maxLength": 254 },
+        "status": { "type": "string", "enum": ["pending", "qualified", "rewarded", "rejected"] },
+        "xpAwarded": { "type": "integer" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "referrerUserId", "status", "xpAwarded", "createdAt"]
+    },
+    "TrustPremiumManualRequest": {
+      "title": "TrustPremiumManualRequest",
+      "description": "Customer request for manual Trust Premium tier review settled by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 254 },
+        "requestedTier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD"] },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerEmail", "requestedTier", "reason", "status", "createdAt"]
+    },
+    "OrbitXpActivity": {
+      "title": "OrbitXpActivity",
+      "description": "Configured ORBIT XP earning activity rules.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "xpReward": { "type": "integer" },
+        "isEnabled": { "type": "boolean" }
+      },
+      "required": ["id", "code", "title", "xpReward", "isEnabled"]
+    },
+    "LanguageSettings": {
+      "title": "LanguageSettings",
+      "description": "Super Admin managed supported languages, default locale, and automatic translation settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "defaultLanguage": { "type": "string", "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"] },
+        "enabledLanguages": { "type": "array", "items": { "type": "string" } },
+        "autoTranslatePlatform": { "type": "boolean" },
+        "autoTranslateSupport": { "type": "boolean" },
+        "autoTranslateEmails": { "type": "boolean" },
+        "autoTranslateNotifications": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultLanguage", "enabledLanguages", "autoTranslatePlatform", "autoTranslateSupport", "autoTranslateEmails", "autoTranslateNotifications", "updatedAt"]
+    },
+    "TranslationLog": {
+      "title": "TranslationLog",
+      "description": "Immutable audit log of original and translated support replies, customer notifications, and outgoing customer emails.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channel": { "type": "string", "enum": ["support", "notification", "email"] },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "sourceLanguage": { "type": "string", "maxLength": 16 },
+        "targetLanguage": { "type": "string", "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"] },
+        "originalSubject": { "type": "string", "maxLength": 240 },
+        "translatedSubject": { "type": "string", "maxLength": 240 },
+        "originalText": { "type": "string", "maxLength": 3500 },
+        "translatedText": { "type": "string", "maxLength": 3500 },
+        "provider": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["translated", "skipped_same_language", "cached", "dictionary", "fallback_original"] },
+        "financialIntegrityVerified": { "type": "boolean" },
+        "emailDelivered": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channel", "sourceLanguage", "targetLanguage", "originalText", "translatedText", "provider", "status", "financialIntegrityVerified", "createdAt"]
+    },
+    "MembershipPayment": {
+      "title": "MembershipPayment",
+      "description": "Customer payment submission to unlock Bronze, Silver, or Gold Trust Premium membership, subject to Super Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "requestedTier": { "type": "string", "enum": ["BRONZE", "SILVER", "GOLD"] },
+        "amountCents": { "type": "integer" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 10 },
+        "paymentMethod": { "type": "string", "enum": ["bank_transfer", "bitcoin", "usdt", "account_balance"] },
+        "paymentReference": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "customerNote": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 600 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerEmail", "requestedTier", "amountCents", "currency", "paymentMethod", "paymentReference", "status", "createdAt"]
+    },
+    "DailyShakeConfig": {
+      "title": "DailyShakeConfig",
+      "description": "Super Admin configuration for independent Daily Shake cash prize rewards, odds, limits, and daily budget.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isEnabled": { "type": "boolean" },
+        "dailyParticipationLimitPerUser": { "type": "integer" },
+        "dailyRewardBudgetCents": { "type": "integer" },
+        "maxPrizeCents": { "type": "integer" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "prizes": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "isEnabled", "dailyParticipationLimitPerUser", "dailyRewardBudgetCents", "timezone", "prizes", "updatedAt"]
+    },
+    "DailyShakeEntry": {
+      "title": "DailyShakeEntry",
+      "description": "Immutable customer Daily Shake participation record validated on the server.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "shakeDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "attemptNumber": { "type": "integer" },
+        "prizeId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "prizeLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "cashAmountCents": { "type": "integer" },
+        "creditStatus": { "type": "string", "enum": ["pending_authorization", "credited", "no_prize", "declined"] },
+        "rewardTxId": { "type": "string", "maxLength": 128 },
+        "serverReceiptHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "authorizedBy": { "type": "string", "maxLength": 128 },
+        "authorizedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "shakeDate", "attemptNumber", "prizeId", "prizeLabel", "cashAmountCents", "creditStatus", "serverReceiptHash", "createdAt"]
+    },
+    "RewardTransaction": {
+      "title": "RewardTransaction",
+      "description": "Immutable reward cash transaction ledger for Daily Check-In and Daily Shake rewards pending Super Admin financial credit authorization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "source": { "type": "string", "enum": ["daily_checkin", "daily_shake", "admin_reward_adjustment"] },
+        "sourceRefId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cashAmountCents": { "type": "integer" },
+        "creditStatus": { "type": "string", "enum": ["pending_authorization", "credited", "zero_reward", "no_prize", "declined"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "prizeLabel": { "type": "string", "maxLength": 160 },
+        "streakCount": { "type": "integer" },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "authorizedBy": { "type": "string", "maxLength": 128 },
+        "ledgerTransactionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "creditedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "source", "sourceRefId", "cashAmountCents", "creditStatus", "description", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Registered customer account profiles (strict owner/admin read; restricted self-update)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator allowlist and role verification records."
+    },
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemAdminConfig" },
+      "description": "Sanitized platform administration configuration."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Public homepage settings, branding, and support details."
+    },
+    "/publicLogos/{logoId}": {
+      "schema": { "$ref": "#/entities/PublicLogo" },
+      "description": "Size-capped company logo data stored in Firestore on Spark."
+    },
+    "/paymentMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethod" },
+      "description": "Enabled deposit payment instructions."
+    },
+    "/investmentPlans/{planCode}": {
+      "schema": { "$ref": "#/entities/InvestmentPlan" },
+      "description": "Tesla, SpaceX, Combined, and Strategy investment plans."
+    },
+    "/combinedAllocationPresets/{presetCode}": {
+      "schema": { "$ref": "#/entities/CombinedAllocationPreset" },
+      "description": "Combined dual-equity allocation presets."
+    },
+    "/strategyProfiles/{planCode}": {
+      "schema": { "$ref": "#/entities/StrategyProfile" },
+      "description": "Metadata for the 8 structured investment strategies."
+    },
+    "/customerCashAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerCashAccount" },
+      "description": "Integer-cent customer cash balances (admin atomic writes only)."
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Customer deposit submissions and admin approval status."
+    },
+    "/depositReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/DepositReceipt" },
+      "description": "Size-capped payment receipts accessible only to owner and admins."
+    },
+    "/orderRequests/{orderId}": {
+      "schema": { "$ref": "#/entities/OrderRequest" },
+      "description": "Customer pending_execution investment orders settled atomically by administrators."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/Withdrawal" },
+      "description": "Customer withdrawal requests and admin payout completions."
+    },
+    "/investments/{investmentId}": {
+      "schema": { "$ref": "#/entities/Investment" },
+      "description": "Verified investment positions (admin atomic writes only)."
+    },
+    "/customerHoldings/{holdingId}": {
+      "schema": { "$ref": "#/entities/CustomerHolding" },
+      "description": "Equity sleeve holdings replacing v_tesla_holdings and v_spacex_holdings."
+    },
+    "/combinedPortfolios/{portfolioId}": {
+      "schema": { "$ref": "#/entities/CombinedPortfolio" },
+      "description": "Combined Tesla + SpaceX portfolios replacing v_combined_portfolios_summary."
+    },
+    "/strategySubscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/StrategySubscription" },
+      "description": "Active structured strategy subscriptions."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Immutable customer cash transaction ledger."
+    },
+    "/investmentTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InvestmentTransaction" },
+      "description": "Immutable equity allocation ledger replacing v_tesla_transactions and v_spacex_transactions."
+    },
+    "/idempotencyRecords/{keyId}": {
+      "schema": { "$ref": "#/entities/IdempotencyRecord" },
+      "description": "Financial idempotency tracking records (admin-only)."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Customer and broadcast notifications."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer and visitor support inquiries."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable platform audit log (admin-only)."
+    },
+    "/intelligenceCorrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/IntelligenceCorrection" },
+      "description": "CMS research correction trail (admin-only)."
+    },
+    "/companyProfiles/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyProfile" },
+      "description": "Tesla and SpaceX company profiles."
+    },
+    "/companyIpoInfo/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyIpoInfo" },
+      "description": "Official IPO details per company."
+    },
+    "/companyShareInfo/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyShareInfo" },
+      "description": "Share structure and stock split records."
+    },
+    "/companyDevelopments/{devId}": {
+      "schema": { "$ref": "#/entities/CompanyDevelopment" },
+      "description": "Company operational and regulatory developments."
+    },
+    "/companyAnnouncements/{annId}": {
+      "schema": { "$ref": "#/entities/CompanyAnnouncement" },
+      "description": "Company announcements and SEC alerts."
+    },
+    "/companyFinancials/{finId}": {
+      "schema": { "$ref": "#/entities/CompanyFinancial" },
+      "description": "Summary financial KPIs."
+    },
+    "/companyFinancialStatements/{stmtId}": {
+      "schema": { "$ref": "#/entities/CompanyFinancialStatement" },
+      "description": "SEC XBRL financial statement line items."
+    },
+    "/companyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CompanyReport" },
+      "description": "Normalized company regulatory and research reports."
+    },
+    "/secFilings/{filingId}": {
+      "schema": { "$ref": "#/entities/SecFiling" },
+      "description": "SEC EDGAR filing index."
+    },
+    "/researchReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ResearchReport" },
+      "description": "Curated research memoranda."
+    },
+    "/spacexValuations/{valId}": {
+      "schema": { "$ref": "#/entities/SpaceXValuation" },
+      "description": "SpaceX valuation archive (Categories A-E)."
+    },
+    "/majorInvestors/{investorId}": {
+      "schema": { "$ref": "#/entities/MajorInvestor" },
+      "description": "Disclosed major investors replacing v_tesla_shareholders and v_spacex_shareholders."
+    },
+    "/investorOwnershipHistory/{histId}": {
+      "schema": { "$ref": "#/entities/InvestorOwnershipHistory" },
+      "description": "Historical ownership snapshot timeline."
+    },
+    "/marketQuotes/{symbol}": {
+      "schema": { "$ref": "#/entities/MarketQuote" },
+      "description": "Latest equity market quote per ticker."
+    },
+    "/marketPriceHistory/{pointId}": {
+      "schema": { "$ref": "#/entities/MarketPriceHistory" },
+      "description": "Historical daily equity price bars."
+    },
+    "/marketCapHistory/{snapshotId}": {
+      "schema": { "$ref": "#/entities/MarketCapHistory" },
+      "description": "Official historical market cap snapshots."
+    },
+    "/currencyRates/{pairId}": {
+      "schema": { "$ref": "#/entities/CurrencyRate" },
+      "description": "Latest FX conversion rates."
+    },
+    "/currencyRateHistory/{histId}": {
+      "schema": { "$ref": "#/entities/CurrencyRateHistory" },
+      "description": "Historical FX conversion series."
+    },
+    "/dataProviders/{providerId}": {
+      "schema": { "$ref": "#/entities/DataProvider" },
+      "description": "Data provider health metadata (admin-only)."
+    },
+    "/dataQualityWarnings/{warningId}": {
+      "schema": { "$ref": "#/entities/DataQualityWarning" },
+      "description": "Data quality warning alerts (admin-only)."
+    },
+    "/syncLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SyncLog" },
+      "description": "External sync run history (admin-only)."
+    },
+    "/publicState/{bundleId}": {
+      "schema": { "$ref": "#/entities/PublicStateBundle" },
+      "description": "Aggregated public read bundles optimizing Spark daily Firestore read limits."
+    },
+    "/trustPremiumConfig/{configId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumConfig" },
+      "description": "ORBITINVEST TRUST PREMIUM configuration rules (admin write only)."
+    },
+    "/trustPremiumMemberships/{userId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumMembership" },
+      "description": "Authoritative customer Bronze/Silver/Gold tier records (admin/server write only)."
+    },
+    "/trustPremiumBenefits/{benefitId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumBenefit" },
+      "description": "Tier benefits and fee discount rules."
+    },
+    "/trustPremiumHistory/{histId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumHistory" },
+      "description": "Immutable tier progression and override history."
+    },
+    "/orbitXpAccounts/{userId}": {
+      "schema": { "$ref": "#/entities/OrbitXpAccount" },
+      "description": "Customer ORBIT XP balance accounts (admin/server write only)."
+    },
+    "/orbitXpTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/OrbitXpTransaction" },
+      "description": "Immutable ORBIT XP transaction ledger."
+    },
+    "/dailyCheckIns/{checkInId}": {
+      "schema": { "$ref": "#/entities/DailyCheckIn" },
+      "description": "Server-authoritative daily check-in attendance ledger."
+    },
+    "/trustPremiumCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumCampaign" },
+      "description": "Promotional loyalty campaigns and announcements."
+    },
+    "/trustPremiumNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumNotification" },
+      "description": "Trust Premium alerts and loyalty messages."
+    },
+    "/trustPremiumAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumAuditLog" },
+      "description": "Immutable Trust Premium administrative audit logs (admin-only)."
+    },
+    "/depositRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/DepositRules" },
+      "description": "Super Admin configured deposit limits and manual verification controls."
+    },
+    "/withdrawalFeeConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/WithdrawalFeeConfig" },
+      "description": "Super Admin versioned withdrawal service fee configurations."
+    },
+    "/withdrawalEligibilityRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/WithdrawalEligibilityRule" },
+      "description": "Super Admin withdrawal limits and eligibility rules."
+    },
+    "/withdrawalDestinations/{destinationId}": {
+      "schema": { "$ref": "#/entities/WithdrawalDestination" },
+      "description": "Saved customer bank and Bitcoin withdrawal destinations."
+    },
+    "/withdrawalRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Customer withdrawal requests and Super Admin settlement states."
+    },
+    "/withdrawalAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/WithdrawalAuditLog" },
+      "description": "Immutable withdrawal audit log (admin-only)."
+    },
+    "/bankDepositAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/BankDepositAccount" },
+      "description": "Super Admin managed receiving bank accounts for Deposit Center."
+    },
+    "/cryptoDepositNetworks/{networkId}": {
+      "schema": { "$ref": "#/entities/CryptoDepositNetwork" },
+      "description": "Super Admin configured Bitcoin and USDT (TRC20/ERC20/BEP20) receiving networks."
+    },
+    "/depositConfigHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/DepositConfigHistory" },
+      "description": "Immutable Deposit Center configuration history (admin-only)."
+    },
+    "/depositAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DepositAuditLog" },
+      "description": "Immutable Deposit Center audit log (admin-only)."
+    },
+    "/siteContent/{contentId}": {
+      "schema": { "$ref": "#/entities/SiteContent" },
+      "description": "Super Admin managed dynamic CMS blocks."
+    },
+    "/siteFeatures/{featureKey}": {
+      "schema": { "$ref": "#/entities/SiteFeature" },
+      "description": "Super Admin managed platform feature visibility flags."
+    },
+    "/siteContentRevisions/{revId}": {
+      "schema": { "$ref": "#/entities/SiteContentRevision" },
+      "description": "Immutable CMS revision history."
+    },
+    "/siteMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/SiteMedia" },
+      "description": "Media & Branding Manager uploaded image assets (Firebase Storage primary + Firestore metadata)."
+    },
+    "/siteMediaSlots/{slotKey}": {
+      "schema": { "$ref": "#/entities/SiteMediaSlot" },
+      "description": "Published per-slot logo, background, banner, and image display settings."
+    },
+    "/siteMediaDrafts/{slotKey}": {
+      "schema": { "$ref": "#/entities/SiteMediaDraft" },
+      "description": "Super Admin-only unpublished media slot drafts."
+    },
+    "/aiAssistants/{assistantKey}": {
+      "schema": { "$ref": "#/entities/AiAssistant" },
+      "description": "Super Admin-only ORBIT Admin Copilot configuration."
+    },
+    "/aiAssistantVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/AiAssistantVersion" },
+      "description": "AI Command Centre draft and published prompt versions."
+    },
+    "/aiAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AiAuditLog" },
+      "description": "Immutable AI governance audit log."
+    },
+    "/trustPremiumLessons/{lessonId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumLesson" },
+      "description": "Trust Premium educational lessons."
+    },
+    "/trustPremiumLessonCompletions/{compId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumLessonCompletion" },
+      "description": "Verified customer lesson completion records."
+    },
+    "/trustPremiumCampaignClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumCampaignClaim" },
+      "description": "Verified customer campaign claim records."
+    },
+    "/trustPremiumReferrals/{refId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumReferral" },
+      "description": "Trust Premium referral records."
+    },
+    "/trustPremiumManualRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/TrustPremiumManualRequest" },
+      "description": "Manual Trust Premium tier review requests."
+    },
+    "/orbitXpActivities/{activityId}": {
+      "schema": { "$ref": "#/entities/OrbitXpActivity" },
+      "description": "Configured ORBIT XP earning rules."
+    },
+    "/languageSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/LanguageSettings" },
+      "description": "Super Admin managed multilingual settings and enabled platform languages."
+    },
+    "/translationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/TranslationLog" },
+      "description": "Immutable admin audit log of original and translated support messages, notifications, and emails."
+    },
+    "/membershipPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/MembershipPayment" },
+      "description": "Customer membership qualification payment submissions awaiting Super Admin approval."
+    },
+    "/dailyShakeConfig/{configId}": {
+      "schema": { "$ref": "#/entities/DailyShakeConfig" },
+      "description": "Super Admin configuration for Daily Shake cash prizes, probabilities, limits, and daily budgets."
+    },
+    "/dailyShakeEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/DailyShakeEntry" },
+      "description": "Immutable customer Daily Shake participation records."
+    },
+    "/rewardTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/RewardTransaction" },
+      "description": "Immutable reward transaction history for Daily Check-In and Daily Shake cash rewards."
+    }
+  }
+}

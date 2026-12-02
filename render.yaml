@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: orbitinvest
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: APP_SECRET
+        generateValue: true
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: "ORBITINVEST <no-reply@orbitinvest.online>"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TWELVE_DATA_API_KEY
+        sync: false
+      - key: SEC_USER_AGENT
+        value: "ORBITINVEST research@orbitinvest.online"

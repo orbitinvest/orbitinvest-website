@@ -1,0 +1,38 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        request.auth.token.role == 'super_admin'
+        || (
+          firestore.exists(/databases/ai-studio-eb3efc41-e0d9-4585-88c5-8ebee4e77a9a/documents/admins/$(request.auth.uid))
+          && firestore.get(/databases/ai-studio-eb3efc41-e0d9-4585-88c5-8ebee4e77a9a/documents/admins/$(request.auth.uid)).data.status == 'active'
+          && firestore.get(/databases/ai-studio-eb3efc41-e0d9-4585-88c5-8ebee4e77a9a/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+        )
+      );
+    }
+
+    function isAllowedImageUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif|svg\\+xml)');
+    }
+
+    // Platform CMS & Branding Media Library (public read, Super Admin write/delete only)
+    match /platform-media/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isSuperAdmin() && isAllowedImageUpload();
+      allow delete: if isSuperAdmin();
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
