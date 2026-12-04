@@ -40,13 +40,14 @@ async function startServer() {
   });
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ORBITINVEST server listening on http://0.0.0.0:${PORT}`);
+    console.log(`ORBITINVEST server listening on http://0.0.0:${PORT}`);
   });
 
   const shutdown = () => {
     httpServer.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000).unref();
   };
+
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
 }
