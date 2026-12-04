@@ -7,9 +7,18 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react()],
     define: {
-      'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || ''),
-      'process.env': {},
+      'process.env': JSON.stringify({
+        API_KEY: env.GEMINI_API_KEY || '',
+        GEMINI_API_KEY: env.GEMINI_API_KEY || '',
+        NODE_ENV: mode,
+      }),
+      'process': JSON.stringify({
+        env: {
+          API_KEY: env.GEMINI_API_KEY || '',
+          GEMINI_API_KEY: env.GEMINI_API_KEY || '',
+          NODE_ENV: mode,
+        },
+      }),
     },
     resolve: {
       alias: {
