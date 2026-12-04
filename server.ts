@@ -30,7 +30,7 @@ async function startServer() {
 
   const distDir = path.resolve(process.cwd(), 'dist');
   app.use(express.static(distDir));
-  app.get('*', (_req, res) => {
+  app.use((_req, res) => {
     const indexHtml = path.join(distDir, 'index.html');
     if (fs.existsSync(indexHtml)) {
       res.sendFile(indexHtml);
