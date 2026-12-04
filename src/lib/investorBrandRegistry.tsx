@@ -23,7 +23,7 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
     headquarters: 'Austin & Starbase, TX',
     biography:
       'Founder, Chief Executive Officer, and Chief Engineer of SpaceX (NASDAQ: SPCX), and CEO & Product Architect of Tesla, Inc. (NASDAQ: TSLA). Retains direct beneficial common stock and super-voting control across both public companies per SEC Form 4, Schedule 13D/G, and S-1/DEF 14A disclosures.',
-    portraitSrc: elonPortrait,
+    
     brandAccent: '#E5B94C',
   },
   gwynne_shotwell: {
@@ -34,7 +34,7 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
     headquarters: 'Hawthorne & Starbase, TX',
     biography:
       'President and Chief Operating Officer of SpaceX, overseeing commercial launch operations, Starlink global broadband deployment, Starship commercialization, and institutional customer relations through SpaceX’s June 12, 2026 NASDAQ IPO.',
-    portraitSrc: gwynnePortrait,
+    
     portraitZoom: true,
     brandAccent: '#94A3B8',
   },
@@ -47,7 +47,7 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
     headquarters: 'Austin, TX / Sydney, AU',
     biography:
       'Chair of the Board of Directors of Tesla, Inc. and former CFO of Telstra and Juniper Networks. Direct common shareholdings and equity grants are publicly reported via SEC Form 4 and annual DEF 14A proxy statements.',
-    portraitSrc: robynPortrait,
+    
     brandAccent: '#94A3B8',
   },
   kimbal_musk: {
@@ -59,7 +59,7 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
     headquarters: 'Boulder, CO',
     biography:
       'Long-standing member of the Boards of Directors of both Tesla, Inc. and SpaceX. Direct beneficial shareholdings and Rule 10b5-1 trading disclosures are filed with the U.S. SEC on Form 4 and DEF 14A.',
-    portraitSrc: kimbalPortrait,
+    
     brandAccent: '#94A3B8',
   },
   blackrock: {
