@@ -1,10 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import elonPortrait from '../assets/images/investor_elon_musk_1796121956048.jpg';
-import gwynnePortrait from '../assets/images/investor_gwynne_shotwell_1796121956294.jpg';
-import robynPortrait from '../assets/images/investor_robyn_denholm_1796121957175.jpg';
-import kimbalPortrait from '../assets/images/investor_kimbal_musk_1796121957954.jpg';
 import { isSafeMediaUrl } from './mediaRegistry';
-
 export interface InvestorProfileMeta {
   key: string;
   canonicalName: string;
@@ -33,7 +28,6 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
   },
   gwynne_shotwell: {
     key: 'gwynne_shotwell',
-    canonicalName: 'Gwynne Shotwell',
     shortName: 'Gwynne Shotwell',
     ownershipClass: 'direct_insider',
     roleOrSector: 'President & Chief Operating Officer, SpaceX',
