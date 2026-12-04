@@ -56,50 +56,11 @@ export async function loadLocaleModule(lang: LanguageCode): Promise<LocaleModule
   if (localeCache[lang]) {
     return localeCache[lang]!;
   }
-  let mod: LocaleModule;
-  try {
-    switch (lang) {
-      case 'fr':
-        mod = (await import('./locales/fr')).default;
-        break;
-      case 'es':
-        mod = (await import('./locales/es')).default;
-        break;
-      case 'pt':
-        mod = (await import('./locales/pt')).default;
-        break;
-      case 'de':
-        mod = (await import('./locales/de')).default;
-        break;
-      case 'ar':
-        mod = (await import('./locales/ar')).default;
-        break;
-      case 'zh-CN':
-        mod = (await import('./locales/zh-CN')).default;
-        break;
-      case 'hi':
-        mod = (await import('./locales/hi')).default;
-        break;
-      case 'yo':
-        mod = (await import('./locales/yo')).default;
-        break;
-      case 'ha':
-        mod = (await import('./locales/ha')).default;
-        break;
-      case 'ig':
-        mod = (await import('./locales/ig')).default;
-        break;
-      case 'en':
-      default:
-        mod = { strings: EN, plans: EN_PLANS };
-        break;
-    }
-  } catch {
-    mod = { strings: EN, plans: EN_PLANS };
-  }
+  const mod: LocaleModule = { strings: EN, plans: EN_PLANS };
   localeCache[lang] = mod;
   return mod;
 }
+
 
 export function getLocalizedPlanCopy(
   plan: InvestmentPlan,
