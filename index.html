@@ -8,32 +8,21 @@
       name="description"
       content="ORBITINVEST connects independent market research, SEC EDGAR filings, and verified portfolio administration across Tesla, SpaceX, and eight structured investment strategies."
     />
+    <meta property="og:title" content="ORBITINVEST — Institutional Research & Verified Portfolio Custody" />
+    <meta
+      property="og:description"
+      content="Independent investment intelligence, verified Bank Wire deposit accounting, and administrator-governed portfolio management across Tesla, SpaceX, and eight strategies."
+    />
     <link rel="preconnect" href="https://googleapis.com" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin />
     <link
       href="https://googleapis.com"
       rel="stylesheet"
     />
-    <script>
-      window.addEventListener('error', function (e) {
-        var el = document.getElementById('boot-error');
-        if (el) {
-          el.style.display = 'block';
-          el.textContent += 'ERROR: ' + (e.message || e.error) + '\n';
-        }
-      });
-      window.addEventListener('unhandledrejection', function (e) {
-        var el = document.getElementById('boot-error');
-        if (el) {
-          el.style.display = 'block';
-          el.textContent += 'PROMISE ERROR: ' + (e.reason && e.reason.message ? e.reason.message : e.reason) + '\n';
-        }
-      });
-    </script>
   </head>
   <body class="bg-[#060D1F] text-slate-100 antialiased">
-    <pre id="boot-error" style="display:none;color:#fca5a5;background:#1e1b2e;padding:16px;margin:16px;border-radius:8px;white-space:pre-wrap;font-size:12px;z-index:9999;position:relative;"></pre>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
+
