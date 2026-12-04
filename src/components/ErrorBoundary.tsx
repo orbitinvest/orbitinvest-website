@@ -4,6 +4,7 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  stack: string;
   isFirestorePermissionError: boolean;
 }
 
@@ -16,6 +17,7 @@ export class ErrorBoundary extends React.Component<
     this.state = {
       hasError: false,
       message: '',
+      stack: '',
       isFirestorePermissionError: false,
     };
   }
@@ -31,14 +33,16 @@ export class ErrorBoundary extends React.Component<
       };
       if (parsed && typeof parsed.error === 'string' && 'operationType' in parsed) {
         isFirestorePermissionError = true;
-        displayMessage = `Firestore ${parsed.operationType} error${parsed.path ? ` (${parsed.path})` : ''}: ${parsed.error}`;
+        displayMessage = `Firestore ${parsed.operationType} error${parsed.path ? ` on ${parsed.path}` : ''}: ${parsed.error}`;
       }
     } catch {
       // standard runtime Error
     }
+
     return {
       hasError: true,
       message: displayMessage,
+      stack: error?.stack || '',
       isFirestorePermissionError,
     };
   }
@@ -46,8 +50,8 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-[#060D1F] text-slate-100 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full rounded-xl border border-red-500/40 bg-[#0B152C] p-6 space-y-4 shadow-2xl">
+        <div className="min-h-screen bg-[#060D1F] text-slate-100 flex items-center justify-center p-4">
+          <div className="max-w-lg w-full rounded-xl border border-red-500/30 bg-[#0B1426] p-6 space-y-4">
             <div className="flex items-center gap-3 text-red-300">
               <AlertTriangle className="h-6 w-6 shrink-0" />
               <div>
@@ -61,13 +65,16 @@ export class ErrorBoundary extends React.Component<
                 </p>
               </div>
             </div>
-            <div className="p-3.5 rounded-lg bg-[#060D1F] border border-[#1E3158] text-xs font-mono text-red-200 break-words">
-              {this.state.message}
+            <div className="p-3.5 rounded-lg bg-[#060D1F] border border-slate-800 text-xs font-mono text-red-200 space-y-2 overflow-x-auto">
+              <div>{this.state.message}</div>
+              {this.state.stack && (
+                <pre className="text-[10px] text-slate-400 whitespace-pre-wrap">{this.state.stack}</pre>
+              )}
             </div>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#060D1F] text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reload ORBITINVEST
@@ -79,4 +86,4 @@ export class ErrorBoundary extends React.Component<
 
     return this.props.children;
   }
-}
+    }
