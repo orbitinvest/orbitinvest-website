@@ -1,292 +1,326 @@
-import 'dotenv/config';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import express from 'express';
+import React, { useState } from 'react';
+import { User } from 'firebase/auth';
+import { X, Mail, Lock, User as UserIcon, Phone, ShieldCheck, Loader2, KeyRound } from 'lucide-react';
+import {
+  firebaseRegisterWithEmail,
+  firebaseSignInWithEmail,
+  firebaseReloadAndCheckVerified,
+  markFirebaseCustomerEmailVerified,
+} from '../lib/firebaseAuth';
+import { CustomerUser } from '../types';
 
-const IS_PROD = process.env.NODE_ENV === 'production';
-const PORT = Number(process.env.APP_PORT) || (IS_PROD && Number(process.env.PORT)) || 3000;
-
-interface OtpChallenge {
-  email: string;
-  code: string;
-  purpose: 'verify' | 'reset';
-  expiresAt: number;
-  attemptsRemaining: number;
+export interface AuthModalProps {
+  initialMode: 'login' | 'register';
+  companyName?: string;
+  emailDeliveryConfigured?: boolean;
+  onClose: () => void;
+  onAuthenticated: (fbUser: User, custUser: CustomerUser) => void;
+  onSwitchToAdmin?: () => void;
 }
 
-const otpChallenges = new Map<string, OtpChallenge>();
-const verifiedEmails = new Set<string>();
-const OTP_MAX_ATTEMPTS = 5;
+export function AuthModal({
+  initialMode,
+  companyName = 'ORBITINVEST',
+  onClose,
+  onAuthenticated,
+  onSwitchToAdmin,
+}: AuthModalProps) {
+  const [step, setStep] = useState<'login' | 'register' | 'verify' | 'reset'>(initialMode || 'login');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [pendingUser, setPendingUser] = useState<{ fbUser: User; custUser: CustomerUser } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-function isEmailDeliveryConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
-}
-
-async function sendOtpEmail(
-  toEmail: string,
-  code: string,
-  purpose: 'verify' | 'reset',
-  fullName?: string
-): Promise<void> {
-  const resendKey = process.env.RESEND_API_KEY;
-  const emailFrom = process.env.EMAIL_FROM || 'ORBITINVEST <onboarding@resend.dev>';
-  if (!resendKey) {
-    throw new Error('RESEND_API_KEY is not configured in Render environment variables.');
-  }
-
-  const greeting = fullName ? `Hello ${fullName},` : 'Hello,';
-  const title =
-    purpose === 'reset' ? 'ORBITINVEST Password Recovery Code' : 'ORBITINVEST Verification Code';
-  const prompt =
-    purpose === 'reset'
-      ? 'Use the 6-digit recovery verification code below to confirm your password reset:'
-      : 'Use the 6-digit verification code below to verify your email address:';
-
-  const html = `
-    <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#0B152C;color:#F8FAFC;border-radius:12px;">
-      <h2 style="color:#F59E0B;margin-top:0;">${title}</h2>
-      <p>${greeting}</p>
-      <p>${prompt}</p>
-      <div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px;background:#060D1F;border:1px solid #1E3158;border-radius:8px;text-align:center;color:#FBBF24;margin:20px 0;">
-        ${code}
-      </div>
-      <p style="font-size:12px;color:#94A3B8;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
-    </div>
-  `;
-
-  const response = await fetch('https://resend.com', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${resendKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: emailFrom,
-      to: [toEmail],
-      subject:
-        purpose === 'reset'
-          ? `${code} is your ORBITINVEST recovery code`
-          : `${code} is your ORBITINVEST verification code`,
-      html,
-    }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Email delivery failed (${response.status}): ${errText}`);
-  }
-}
-
-async function startServer() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.set('trust proxy', 1);
-
-  app.use((req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
-      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    }
-    next();
-  });
-
-  app.use(express.json({ limit: '1mb' }));
-  app.use(express.urlencoded({ extended: true }));
-
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, status: 'live', emailDeliveryConfigured: isEmailDeliveryConfigured() });
-  });
-
-  app.get('/api/bootstrap', (_req, res) => {
-    res.json({
-      emailDeliveryConfigured: isEmailDeliveryConfigured(),
-      otpMaxAttempts: OTP_MAX_ATTEMPTS,
+  const sendVerificationOtp = async (targetEmail: string, name?: string) => {
+    const res = await fetch('/api/auth/send-verification-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: targetEmail, fullName: name }),
     });
-  });
-
-  app.get('/api/auth/verification-status', (req, res) => {
-    const email = String(req.query?.email || '').trim().toLowerCase();
-    return res.json({
-      email,
-      verified: Boolean(email && verifiedEmails.has(email)),
-    });
-  });
-
-  app.post('/api/auth/send-verification-otp', async (req, res) => {
-    try {
-      const email = String(req.body?.email || '').trim().toLowerCase();
-      const fullName = req.body?.fullName ? String(req.body.fullName).trim() : undefined;
-      if (!email || !email.includes('@')) {
-        return res.status(400).json({ error: 'A valid email address is required.' });
-      }
-
-      const code = String(crypto.randomInt(100000, 999999));
-      const challengeToken = crypto.randomBytes(24).toString('hex');
-      const expiresInSeconds = 600;
-
-      otpChallenges.set(challengeToken, {
-        email,
-        code,
-        purpose: 'verify',
-        expiresAt: Date.now() + expiresInSeconds * 1000,
-        attemptsRemaining: OTP_MAX_ATTEMPTS,
-      });
-
-      await sendOtpEmail(email, code, 'verify', fullName);
-      return res.json({
-        sent: true,
-        challengeToken,
-        expiresInSeconds,
-        resendCooldownSeconds: 30,
-        maxAttempts: OTP_MAX_ATTEMPTS,
-        message: `Verification code sent to ${email}.`,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not send verification email.';
-      console.error('[send-verification-otp]', msg);
-      return res.status(500).json({ error: msg });
-    }
-  });
-
-  app.post('/api/auth/verify-otp', (req, res) => {
-    const challengeToken = String(req.body?.challengeToken || '').trim();
-    const code = String(req.body?.code || '').trim();
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const record = otpChallenges.get(challengeToken);
-
-    if (!record || record.purpose !== 'verify') {
-      return res.status(400).json({
-        verified: false,
-        expired: true,
-        error: 'No active verification code session. Click Resend 6-Digit Code.',
-      });
-    }
-    if (email && record.email !== email) {
-      return res.status(400).json({
-        verified: false,
-        error: 'Verification session email mismatch.',
-      });
-    }
-    if (Date.now() > record.expiresAt) {
-      otpChallenges.delete(challengeToken);
-      return res.status(400).json({
-        verified: false,
-        expired: true,
-        error: '6-digit verification code expired. Click Resend 6-Digit Code.',
-      });
-    }
-    if (record.code !== code) {
-      record.attemptsRemaining -= 1;
-      if (record.attemptsRemaining <= 0) {
-        otpChallenges.delete(challengeToken);
-        return res.status(400).json({
-          verified: false,
-          locked: true,
-          attemptsRemaining: 0,
-          maxAttempts: OTP_MAX_ATTEMPTS,
-          error: 'Maximum verification attempts exceeded. Request a new code.',
-        });
-      }
-      return res.status(400).json({
-        verified: false,
-        attemptsRemaining: record.attemptsRemaining,
-        maxAttempts: OTP_MAX_ATTEMPTS,
-        error: `Invalid 6-digit code. ${record.attemptsRemaining} attempts remaining.`,
-      });
-    }
-
-    otpChallenges.delete(challengeToken);
-    verifiedEmails.add(record.email);
-    return res.json({
-      verified: true,
-      message: 'Email verified successfully.',
-    });
-  });
-
-  app.post('/api/auth/forgot-password-otp', async (req, res) => {
-    try {
-      const email = String(req.body?.email || '').trim().toLowerCase();
-      if (!email || !email.includes('@')) {
-        return res.status(400).json({ error: 'A valid email address is required.' });
-      }
-      const code = String(crypto.randomInt(100000, 999999));
-      const challengeToken = crypto.randomBytes(24).toString('hex');
-      otpChallenges.set(challengeToken, {
-        email,
-        code,
-        purpose: 'reset',
-        expiresAt: Date.now() + 600 * 1000,
-        attemptsRemaining: OTP_MAX_ATTEMPTS,
-      });
-      await sendOtpEmail(email, code, 'reset');
-      return res.json({
-        challengeToken,
-        message: `Recovery verification code sent to ${email}.`,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not send recovery email.';
-      console.error('[forgot-password-otp]', msg);
-      return res.status(500).json({ error: msg });
-    }
-  });
-
-  app.post('/api/auth/reset-password-otp', (req, res) => {
-    const challengeToken = String(req.body?.challengeToken || '').trim();
-    const code = String(req.body?.code || '').trim();
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const record = otpChallenges.get(challengeToken);
-
-    if (!record || record.purpose !== 'reset' || (email && record.email !== email)) {
-      return res.status(400).json({ error: 'Recovery session expired. Please request a new reset.' });
-    }
-    if (Date.now() > record.expiresAt) {
-      otpChallenges.delete(challengeToken);
-      return res.status(400).json({ error: 'Recovery code expired. Please request a new reset.' });
-    }
-    if (record.code !== code) {
-      record.attemptsRemaining -= 1;
-      if (record.attemptsRemaining <= 0) {
-        otpChallenges.delete(challengeToken);
-        return res.status(400).json({ error: 'Maximum recovery attempts exceeded.' });
-      }
-      return res.status(400).json({
-        error: `Invalid recovery code. ${record.attemptsRemaining} attempts remaining.`,
-      });
-    }
-    otpChallenges.delete(challengeToken);
-    return res.json({
-      message: 'Recovery code verified.',
-    });
-  });
-
-  const distDir = path.resolve(process.cwd(), 'dist');
-  app.use(express.static(distDir));
-  app.use((_req, res) => {
-    const indexHtml = path.join(distDir, 'index.html');
-    if (fs.existsSync(indexHtml)) {
-      res.sendFile(indexHtml);
-    } else {
-      res.status(404).send('Build artifacts missing. Run npm run build.');
-    }
-  });
-
-  const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ORBITINVEST server listening on http://0.0.0:${PORT}`);
-  });
-
-  const shutdown = () => {
-    httpServer.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5000).unref();
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error || 'Could not send 6-digit verification code.');
+    setChallengeToken(data.challengeToken || '');
+    setNotice(data.message || `6-digit verification code sent to ${targetEmail}.`);
   };
 
-  process.once('SIGTERM', shutdown);
-  process.once('SIGINT', shutdown);
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setLoading(true);
+    const cleanEmail = email.trim().toLowerCase();
+
+    try {
+      if (step === 'register') {
+        const result = await firebaseRegisterWithEmail({
+          fullName: fullName.trim(),
+          email: cleanEmail,
+          phone: phone.trim(),
+          password,
+        });
+        setPendingUser({ fbUser: result.firebaseUser, custUser: result.customer });
+        await sendVerificationOtp(cleanEmail, fullName.trim());
+        setStep('verify');
+        return;
+      }
+
+      if (step === 'login') {
+        const result = await firebaseSignInWithEmail(cleanEmail, password);
+        onAuthenticated(result.firebaseUser, result.customer);
+        return;
+      }
+
+      if (step === 'reset') {
+        const res = await fetch('/api/auth/forgot-password-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || 'Could not send recovery code.');
+        setChallengeToken(data.challengeToken || '');
+        setNotice(data.message || `Recovery code sent to ${cleanEmail}.`);
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/email-not-verified' || err?.requiresOtpVerification) {
+        if (err?.firebaseUser && err?.customer) {
+          setPendingUser({ fbUser: err.firebaseUser, custUser: err.customer });
+        }
+        try {
+          await sendVerificationOtp(cleanEmail, err?.customer?.fullName || fullName);
+          setStep('verify');
+        } catch (otpErr: any) {
+          setError(otpErr?.message || 'Verification required, but email delivery failed.');
+          setStep('verify');
+        }
+      } else {
+        setError(String(err?.message || 'Authentication failed.').replace(/^Firebase:\s*/i, ''));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setLoading(true);
+    const cleanEmail = email.trim().toLowerCase();
+
+    try {
+      const res = await fetch('/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challengeToken,
+          code: otpCode.trim(),
+          email: cleanEmail,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.verified) {
+        throw new Error(data?.error || 'Invalid 6-digit verification code.');
+      }
+
+      if (pendingUser) {
+        await markFirebaseCustomerEmailVerified(pendingUser.fbUser.uid);
+        onAuthenticated(pendingUser.fbUser, { ...pendingUser.custUser, emailVerified: true });
+      } else {
+        const checked = await firebaseReloadAndCheckVerified();
+        if (checked.verified && checked.firebaseUser && checked.customer) {
+          onAuthenticated(checked.firebaseUser, checked.customer);
+        } else {
+          setStep('login');
+          setNotice('Email verified! Please sign in with your password.');
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 text-slate-100">
+      <div className="relative w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1426] p-6 shadow-2xl space-y-5">
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+            <ShieldCheck className="h-4 w-4" />
+            <span>{companyName} Portal</span>
+          </div>
+          <h2 className="font-display text-xl font-bold text-white">
+            {step === 'login' && 'Investor Sign In'}
+            {step === 'register' && 'Create Investor Account'}
+            {step === 'verify' && 'Enter 6-Digit Verification Code'}
+            {step === 'reset' && 'Reset Account Password'}
+          </h2>
+        </div>
+
+        {(step === 'login' || step === 'register') && (
+          <div className="grid grid-cols-2 rounded-lg bg-[#060D1F] p-1 border border-slate-800 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => { setStep('login'); setError(''); setNotice(''); }}
+              className={`py-2 rounded-md ${step === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setStep('register'); setError(''); setNotice(''); }}
+              className={`py-2 rounded-md ${step === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
+            >
+              Create Account
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">{error}</div>
+        )}
+        {notice && (
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">{notice}</div>
+        )}
+
+        {step === 'verify' ? (
+          <form onSubmit={handleVerifyOtp} className="space-y-4">
+            <p className="text-xs text-slate-300">
+              Enter the 6-digit code sent to <strong className="text-white">{email}</strong>.
+            </p>
+            <div className="relative">
+              <KeyRound className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                required
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2.5 text-center tracking-[0.5em] font-mono text-base text-amber-400 focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || otpCode.length !== 6}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 py-2.5 text-xs font-bold text-slate-950"
+            >
+              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+              Verify 6-Digit Code
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => sendVerificationOtp(email.trim().toLowerCase(), fullName.trim()).catch((e) => setError(e.message))}
+              className="w-full text-xs text-amber-400 hover:underline"
+            >
+              Resend 6-Digit Code
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+            {step === 'register' && (
+              <>
+                <div className="relative">
+                  <UserIcon className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Full Name"
+                    className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="Phone Number (Optional)"
+                    className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="relative">
+              <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Email Address"
+                className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+
+            {step !== 'reset' && (
+              <div className="relative">
+                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Password"
+                  className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 py-2.5 text-xs font-bold text-slate-950"
+            >
+              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+              {step === 'login' && 'Sign In'}
+              {step === 'register' && 'Create Account & Send 6-Digit Code'}
+              {step === 'reset' && 'Send Recovery Code'}
+            </button>
+          </form>
+        )}
+
+        <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+          {step === 'login' ? (
+            <button type="button" onClick={() => setStep('reset')} className="text-amber-400 hover:underline">
+              Forgot password?
+            </button>
+          ) : (
+            <button type="button" onClick={() => setStep('login')} className="text-amber-400 hover:underline">
+              Back to Sign In
+            </button>
+          )}
+          {onSwitchToAdmin && (
+            <button type="button" onClick={onSwitchToAdmin} className="hover:text-amber-400">
+              Admin Portal
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start ORBITINVEST server:', err);
-  process.exit(1);
-});
+export default AuthModal;
+      
