@@ -54,7 +54,7 @@ async function sendOtpEmail(
     </div>
   `;
 
-  const response = await fetch('https://resend.com', {
+  'https://resend.com'
     method: 'POST',
     headers: {
       Authorization: `Bearer ${resendKey}`,
