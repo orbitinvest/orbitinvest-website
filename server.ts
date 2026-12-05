@@ -19,7 +19,7 @@ const verifiedEmails = new Set<string>();
 const OTP_MAX_ATTEMPTS = 5;
 
 function isEmailDeliveryConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+  return Boolean(process.env.RESEND_API_KEY);
 }
 
 async function sendOtpEmail(
@@ -73,7 +73,14 @@ async function sendOtpEmail(
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Email delivery failed (${response.status}): ${errText}`);
+    let detail = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      detail = parsed?.message || parsed?.error || errText;
+    } catch {
+      // Keep raw error text if not JSON
+    }
+    throw new Error(`Email delivery failed (${response.status}): ${detail}`);
   }
 }
 
@@ -273,7 +280,7 @@ async function startServer() {
   });
 
   const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`ORBITINVEST server listening on http://0.0.0:${PORT}`);
+    console.log(`ORBITINVEST server listening on http://0.0.0.0:${PORT}`);
   });
 
   const shutdown = () => {
@@ -289,4 +296,4 @@ startServer().catch((err) => {
   console.error('Failed to start ORBITINVEST server:', err);
   process.exit(1);
 });
-        
+      
