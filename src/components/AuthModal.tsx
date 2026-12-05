@@ -5,7 +5,7 @@ import {
   firebaseRegisterWithEmail,
   firebaseSignInWithEmail,
   firebaseReloadAndCheckVerified,
-  markFirebaseCustomerEmailVerified,
+  
 } from '../lib/firebaseAuth';
 import { CustomerUser } from '../types';
 
