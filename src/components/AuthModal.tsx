@@ -1,330 +1,292 @@
-import React, { useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  updateProfile,
-  User,
-} from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { X, Mail, Lock, User as UserIcon, Phone, ShieldCheck, Loader2 } from 'lucide-react';
-import { auth, db } from '../lib/firebase';
-import { CustomerUser } from '../types';
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
 
-export interface AuthModalProps {
-  initialMode: 'login' | 'register';
-  companyName?: string;
-  emailDeliveryConfigured?: boolean;
-  onClose: () => void;
-  onAuthenticated: (fbUser: User, custUser: CustomerUser) => void;
-  onSwitchToAdmin?: () => void;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const PORT = Number(process.env.APP_PORT) || (IS_PROD && Number(process.env.PORT)) || 3000;
+
+interface OtpChallenge {
+  email: string;
+  code: string;
+  purpose: 'verify' | 'reset';
+  expiresAt: number;
+  attemptsRemaining: number;
 }
 
-export function AuthModal({
-  initialMode,
-  companyName = 'ORBITINVEST',
-  onClose,
-  onAuthenticated,
-  onSwitchToAdmin,
-}: AuthModalProps) {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(initialMode || 'login');
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+const otpChallenges = new Map<string, OtpChallenge>();
+const verifiedEmails = new Set<string>();
+const OTP_MAX_ATTEMPTS = 5;
 
-  const buildCustomerUser = async (fbUser: User, fallbackName?: string, fallbackPhone?: string): Promise<CustomerUser> => {
-    const userRef = doc(db, 'users', fbUser.uid);
-    const snap = await getDoc(userRef);
-    const data = snap.exists() ? snap.data() : {};
-    const nowIso = new Date().toISOString();
+function isEmailDeliveryConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+}
 
-    const customer: CustomerUser = {
-      id: typeof data?.legacyUserId === 'number' ? data.legacyUserId : 1,
-      fullName: String(data?.fullName || fallbackName || fbUser.displayName || fbUser.email?.split('@')[0] || 'Investor'),
-      email: (fbUser.email || email).toLowerCase(),
-      phone: String(data?.phone || fallbackPhone || fbUser.phoneNumber || ''),
-      emailVerified: Boolean(fbUser.emailVerified || data?.emailVerified),
-      status: data?.status === 'suspended' ? 'suspended' : 'active',
-      preferredLanguage: (typeof data?.preferredLanguage === 'string' ? data.preferredLanguage : 'en') as CustomerUser['preferredLanguage'],
-      createdAt: typeof data?.createdAt === 'string' ? data.createdAt : nowIso,
-    };
+async function sendOtpEmail(
+  toEmail: string,
+  code: string,
+  purpose: 'verify' | 'reset',
+  fullName?: string
+): Promise<void> {
+  const resendKey = process.env.RESEND_API_KEY;
+  const emailFrom = process.env.EMAIL_FROM || 'ORBITINVEST <onboarding@resend.dev>';
+  if (!resendKey) {
+    throw new Error('RESEND_API_KEY is not configured in Render environment variables.');
+  }
 
-    if (!snap.exists()) {
-      await setDoc(
-        userRef,
-        {
-          uid: fbUser.uid,
-          fullName: customer.fullName,
-          email: customer.email,
-          phone: customer.phone,
-          emailVerified: customer.emailVerified,
-          status: customer.status,
-          preferredLanguage: customer.preferredLanguage,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
+  const greeting = fullName ? `Hello ${fullName},` : 'Hello,';
+  const title =
+    purpose === 'reset' ? 'ORBITINVEST Password Recovery Code' : 'ORBITINVEST Verification Code';
+  const prompt =
+    purpose === 'reset'
+      ? 'Use the 6-digit recovery verification code below to confirm your password reset:'
+      : 'Use the 6-digit verification code below to verify your email address:';
 
-    return customer;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setNotice('');
-    setLoading(true);
-
-    try {
-      const cleanEmail = email.trim().toLowerCase();
-
-      if (mode === 'reset') {
-        await sendPasswordResetEmail(auth, cleanEmail);
-        setNotice('Password reset instructions have been sent to your email address.');
-        setLoading(false);
-        return;
-      }
-
-      if (mode === 'register') {
-        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        if (fullName.trim()) {
-          await updateProfile(cred.user, { displayName: fullName.trim() });
-        }
-        try {
-          await sendEmailVerification(cred.user);
-        } catch {
-          // non-blocking if verification email throttled
-        }
-        const custUser = await buildCustomerUser(cred.user, fullName.trim(), phone.trim());
-        onAuthenticated(cred.user, custUser);
-        return;
-      }
-
-      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-      const custUser = await buildCustomerUser(cred.user);
-      if (custUser.status === 'suspended') {
-        setError('This investor account is currently suspended. Please contact support.');
-        setLoading(false);
-        return;
-      }
-      onAuthenticated(cred.user, custUser);
-    } catch (err: any) {
-      const msg = String(err?.message || 'Authentication failed.');
-      if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-        setError('Invalid email or password. Please check your credentials and try again.');
-      } else if (msg.includes('auth/email-already-in-use')) {
-        setError('An account with this email already exists. Please sign in instead.');
-      } else if (msg.includes('auth/weak-password')) {
-        setError('Password must be at least 6 characters long.');
-      } else {
-        setError(msg.replace(/^Firebase:\s*/i, ''));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 text-slate-100">
-      <div className="relative w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1426] p-6 shadow-2xl space-y-5">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close modal"
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
-            <ShieldCheck className="h-4 w-4" />
-            <span>{companyName} Portal</span>
-          </div>
-          <h2 className="font-display text-xl font-bold text-white">
-            {mode === 'login' && 'Investor Sign In'}
-            {mode === 'register' && 'Create Investor Account'}
-            {mode === 'reset' && 'Reset Account Password'}
-          </h2>
-          <p className="text-xs text-slate-400">
-            {mode === 'login' && 'Access your portfolio dashboard, holdings, and allocations.'}
-            {mode === 'register' && 'Register to start managing your portfolio with institutional security.'}
-            {mode === 'reset' && 'Enter your registered email to receive a password reset link.'}
-          </p>
-        </div>
-
-        {mode !== 'reset' && (
-          <div className="grid grid-cols-2 rounded-lg bg-[#060D1F] p-1 border border-slate-800 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError('');
-                setNotice('');
-              }}
-              className={`py-2 rounded-md transition ${
-                mode === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setError('');
-                setNotice('');
-              }}
-              className={`py-2 rounded-md transition ${
-                mode === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Create Account
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-            {error}
-          </div>
-        )}
-
-        {notice && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-            {notice}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {mode === 'register' && (
-            <>
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-300">Full Name</label>
-                <div className="relative">
-                  <UserIcon className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Alex Morgan"
-                    className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-300">Phone Number (Optional)</label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+1 555 019 2834"
-                    className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-slate-300">Email Address</label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="investor@domain.com"
-                className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {mode !== 'reset' && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-slate-300">Password</label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode('reset');
-                      setError('');
-                      setNotice('');
-                    }}
-                    className="text-[11px] text-amber-400 hover:underline"
-                  >
-                    Forgot password?
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full rounded-lg border border-slate-700 bg-[#060D1F] pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 py-2.5 text-xs font-bold text-slate-950 transition"
-          >
-            {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            {mode === 'login' && 'Sign In to Dashboard'}
-            {mode === 'register' && 'Create Investor Account'}
-            {mode === 'reset' && 'Send Reset Link'}
-          </button>
-        </form>
-
-        <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-          {mode === 'reset' ? (
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setError('');
-                setNotice('');
-              }}
-              className="text-amber-400 hover:underline"
-            >
-              Back to Sign In
-            </button>
-          ) : (
-            <span>256-bit TLS Encrypted Session</span>
-          )}
-          {onSwitchToAdmin && (
-            <button
-              type="button"
-              onClick={onSwitchToAdmin}
-              className="text-slate-400 hover:text-amber-400 transition"
-            >
-              Admin Portal
-            </button>
-          )}
-        </div>
+  const html = `
+    <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#0B152C;color:#F8FAFC;border-radius:12px;">
+      <h2 style="color:#F59E0B;margin-top:0;">${title}</h2>
+      <p>${greeting}</p>
+      <p>${prompt}</p>
+      <div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:16px;background:#060D1F;border:1px solid #1E3158;border-radius:8px;text-align:center;color:#FBBF24;margin:20px 0;">
+        ${code}
       </div>
+      <p style="font-size:12px;color:#94A3B8;">This code expires in 10 minutes. If you did not request this, please ignore this email.</p>
     </div>
-  );
+  `;
+
+  const response = await fetch('https://resend.com', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${resendKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: emailFrom,
+      to: [toEmail],
+      subject:
+        purpose === 'reset'
+          ? `${code} is your ORBITINVEST recovery code`
+          : `${code} is your ORBITINVEST verification code`,
+      html,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Email delivery failed (${response.status}): ${errText}`);
+  }
 }
 
-export default AuthModal;
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: true }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, status: 'live', emailDeliveryConfigured: isEmailDeliveryConfigured() });
+  });
+
+  app.get('/api/bootstrap', (_req, res) => {
+    res.json({
+      emailDeliveryConfigured: isEmailDeliveryConfigured(),
+      otpMaxAttempts: OTP_MAX_ATTEMPTS,
+    });
+  });
+
+  app.get('/api/auth/verification-status', (req, res) => {
+    const email = String(req.query?.email || '').trim().toLowerCase();
+    return res.json({
+      email,
+      verified: Boolean(email && verifiedEmails.has(email)),
+    });
+  });
+
+  app.post('/api/auth/send-verification-otp', async (req, res) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const fullName = req.body?.fullName ? String(req.body.fullName).trim() : undefined;
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({ error: 'A valid email address is required.' });
+      }
+
+      const code = String(crypto.randomInt(100000, 999999));
+      const challengeToken = crypto.randomBytes(24).toString('hex');
+      const expiresInSeconds = 600;
+
+      otpChallenges.set(challengeToken, {
+        email,
+        code,
+        purpose: 'verify',
+        expiresAt: Date.now() + expiresInSeconds * 1000,
+        attemptsRemaining: OTP_MAX_ATTEMPTS,
+      });
+
+      await sendOtpEmail(email, code, 'verify', fullName);
+      return res.json({
+        sent: true,
+        challengeToken,
+        expiresInSeconds,
+        resendCooldownSeconds: 30,
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        message: `Verification code sent to ${email}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send verification email.';
+      console.error('[send-verification-otp]', msg);
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/verify-otp', (req, res) => {
+    const challengeToken = String(req.body?.challengeToken || '').trim();
+    const code = String(req.body?.code || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const record = otpChallenges.get(challengeToken);
+
+    if (!record || record.purpose !== 'verify') {
+      return res.status(400).json({
+        verified: false,
+        expired: true,
+        error: 'No active verification code session. Click Resend 6-Digit Code.',
+      });
+    }
+    if (email && record.email !== email) {
+      return res.status(400).json({
+        verified: false,
+        error: 'Verification session email mismatch.',
+      });
+    }
+    if (Date.now() > record.expiresAt) {
+      otpChallenges.delete(challengeToken);
+      return res.status(400).json({
+        verified: false,
+        expired: true,
+        error: '6-digit verification code expired. Click Resend 6-Digit Code.',
+      });
+    }
+    if (record.code !== code) {
+      record.attemptsRemaining -= 1;
+      if (record.attemptsRemaining <= 0) {
+        otpChallenges.delete(challengeToken);
+        return res.status(400).json({
+          verified: false,
+          locked: true,
+          attemptsRemaining: 0,
+          maxAttempts: OTP_MAX_ATTEMPTS,
+          error: 'Maximum verification attempts exceeded. Request a new code.',
+        });
+      }
+      return res.status(400).json({
+        verified: false,
+        attemptsRemaining: record.attemptsRemaining,
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        error: `Invalid 6-digit code. ${record.attemptsRemaining} attempts remaining.`,
+      });
+    }
+
+    otpChallenges.delete(challengeToken);
+    verifiedEmails.add(record.email);
+    return res.json({
+      verified: true,
+      message: 'Email verified successfully.',
+    });
+  });
+
+  app.post('/api/auth/forgot-password-otp', async (req, res) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      if (!email || !email.includes('@')) {
+        return res.status(400).json({ error: 'A valid email address is required.' });
+      }
+      const code = String(crypto.randomInt(100000, 999999));
+      const challengeToken = crypto.randomBytes(24).toString('hex');
+      otpChallenges.set(challengeToken, {
+        email,
+        code,
+        purpose: 'reset',
+        expiresAt: Date.now() + 600 * 1000,
+        attemptsRemaining: OTP_MAX_ATTEMPTS,
+      });
+      await sendOtpEmail(email, code, 'reset');
+      return res.json({
+        challengeToken,
+        message: `Recovery verification code sent to ${email}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send recovery email.';
+      console.error('[forgot-password-otp]', msg);
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/reset-password-otp', (req, res) => {
+    const challengeToken = String(req.body?.challengeToken || '').trim();
+    const code = String(req.body?.code || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const record = otpChallenges.get(challengeToken);
+
+    if (!record || record.purpose !== 'reset' || (email && record.email !== email)) {
+      return res.status(400).json({ error: 'Recovery session expired. Please request a new reset.' });
+    }
+    if (Date.now() > record.expiresAt) {
+      otpChallenges.delete(challengeToken);
+      return res.status(400).json({ error: 'Recovery code expired. Please request a new reset.' });
+    }
+    if (record.code !== code) {
+      record.attemptsRemaining -= 1;
+      if (record.attemptsRemaining <= 0) {
+        otpChallenges.delete(challengeToken);
+        return res.status(400).json({ error: 'Maximum recovery attempts exceeded.' });
+      }
+      return res.status(400).json({
+        error: `Invalid recovery code. ${record.attemptsRemaining} attempts remaining.`,
+      });
+    }
+    otpChallenges.delete(challengeToken);
+    return res.json({
+      message: 'Recovery code verified.',
+    });
+  });
+
+  const distDir = path.resolve(process.cwd(), 'dist');
+  app.use(express.static(distDir));
+  app.use((_req, res) => {
+    const indexHtml = path.join(distDir, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+      res.sendFile(indexHtml);
+    } else {
+      res.status(404).send('Build artifacts missing. Run npm run build.');
+    }
+  });
+
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+    console.log(`ORBITINVEST server listening on http://0.0.0:${PORT}`);
+  });
+
+  const shutdown = () => {
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start ORBITINVEST server:', err);
+  process.exit(1);
+});
