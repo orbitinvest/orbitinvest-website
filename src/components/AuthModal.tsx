@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { User } from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { X, Mail, Lock, User as UserIcon, Phone, ShieldCheck, Loader2, KeyRound } from 'lucide-react';
 import {
   firebaseRegisterWithEmail,
   firebaseSignInWithEmail,
   firebaseReloadAndCheckVerified,
-  
 } from '../lib/firebaseAuth';
+import { db } from '../lib/firebase';
 import { CustomerUser } from '../types';
 
 export interface AuthModalProps {
@@ -37,6 +38,33 @@ export function AuthModal({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const resolveCustomerProfile = async (
+    fbUser: User,
+    fallback?: { fullName?: string; phone?: string; emailVerified?: boolean }
+  ): Promise<CustomerUser> => {
+    try {
+      const snap = await getDoc(doc(db, 'users', fbUser.uid));
+      if (snap.exists()) {
+        return {
+          uid: fbUser.uid,
+          email: fbUser.email || '',
+          fullName: fbUser.displayName || fallback?.fullName || '',
+          ...snap.data(),
+        } as CustomerUser;
+      }
+    } catch {
+      // Fall back to basic user profile if Firestore read is unavailable
+    }
+
+    return {
+      uid: fbUser.uid,
+      email: fbUser.email || '',
+      fullName: fbUser.displayName || fallback?.fullName || '',
+      phone: fallback?.phone || '',
+      emailVerified: fallback?.emailVerified ?? fbUser.emailVerified,
+    } as CustomerUser;
+  };
+
   const sendVerificationOtp = async (targetEmail: string, name?: string) => {
     const res = await fetch('/api/auth/send-verification-otp', {
       method: 'POST',
@@ -54,25 +82,50 @@ export function AuthModal({
     setError('');
     setNotice('');
     setLoading(true);
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (fullName || '').trim();
+    const cleanPhone = (phone || '').trim();
 
     try {
       if (step === 'register') {
         const result = await firebaseRegisterWithEmail({
-          fullName: fullName.trim(),
+          fullName: cleanName,
           email: cleanEmail,
-          phone: phone.trim(),
           password,
         });
-        setPendingUser({ fbUser: result.firebaseUser, custUser: result.customer });
-        await sendVerificationOtp(cleanEmail, fullName.trim());
+
+        await setDoc(
+          doc(db, 'users', result.user.uid),
+          {
+            uid: result.user.uid,
+            fullName: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            emailVerified: false,
+            createdAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch(() => {});
+
+        const custUser = await resolveCustomerProfile(result.user, {
+          fullName: cleanName,
+          phone: cleanPhone,
+          emailVerified: false,
+        });
+
+        setPendingUser({ fbUser: result.user, custUser });
+        await sendVerificationOtp(cleanEmail, cleanName);
         setStep('verify');
         return;
       }
 
       if (step === 'login') {
-        const result = await firebaseSignInWithEmail(cleanEmail, password);
-        onAuthenticated(result.firebaseUser, result.customer);
+        const result = await firebaseSignInWithEmail({
+          email: cleanEmail,
+          password,
+        });
+        const custUser = await resolveCustomerProfile(result.user, { emailVerified: true });
+        onAuthenticated(result.user, custUser);
         return;
       }
 
@@ -89,11 +142,14 @@ export function AuthModal({
       }
     } catch (err: any) {
       if (err?.code === 'auth/email-not-verified' || err?.requiresOtpVerification) {
-        if (err?.firebaseUser && err?.customer) {
-          setPendingUser({ fbUser: err.firebaseUser, custUser: err.customer });
+        if (err?.user || (err?.firebaseUser && err?.customer)) {
+          const fbUser = err.user || err.firebaseUser;
+          const custUser =
+            err.customer || (await resolveCustomerProfile(fbUser, { fullName: cleanName, emailVerified: false }));
+          setPendingUser({ fbUser, custUser });
         }
         try {
-          await sendVerificationOtp(cleanEmail, err?.customer?.fullName || fullName);
+          await sendVerificationOtp(cleanEmail, err?.customer?.fullName || cleanName);
           setStep('verify');
         } catch (otpErr: any) {
           setError(otpErr?.message || 'Verification required, but email delivery failed.');
@@ -112,7 +168,7 @@ export function AuthModal({
     setError('');
     setNotice('');
     setLoading(true);
-    const cleanEmail = email.trim().toLowerCase();
+    const cleanEmail = (email || '').trim().toLowerCase();
 
     try {
       const res = await fetch('/api/auth/verify-otp', {
@@ -120,7 +176,7 @@ export function AuthModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           challengeToken,
-          code: otpCode.trim(),
+          code: (otpCode || '').trim(),
           email: cleanEmail,
         }),
       });
@@ -130,12 +186,18 @@ export function AuthModal({
       }
 
       if (pendingUser) {
-        await markFirebaseCustomerEmailVerified(pendingUser.fbUser.uid);
+        await setDoc(
+          doc(db, 'users', pendingUser.fbUser.uid),
+          { emailVerified: true },
+          { merge: true }
+        ).catch(() => {});
+
         onAuthenticated(pendingUser.fbUser, { ...pendingUser.custUser, emailVerified: true });
       } else {
         const checked = await firebaseReloadAndCheckVerified();
-        if (checked.verified && checked.firebaseUser && checked.customer) {
-          onAuthenticated(checked.firebaseUser, checked.customer);
+        if (checked.verified && checked.user) {
+          const custUser = await resolveCustomerProfile(checked.user, { emailVerified: true });
+          onAuthenticated(checked.user, custUser);
         } else {
           setStep('login');
           setNotice('Email verified! Please sign in with your password.');
@@ -176,14 +238,22 @@ export function AuthModal({
           <div className="grid grid-cols-2 rounded-lg bg-[#060D1F] p-1 border border-slate-800 text-xs font-semibold">
             <button
               type="button"
-              onClick={() => { setStep('login'); setError(''); setNotice(''); }}
+              onClick={() => {
+                setStep('login');
+                setError('');
+                setNotice('');
+              }}
               className={`py-2 rounded-md ${step === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
             >
               Sign In
             </button>
             <button
               type="button"
-              onClick={() => { setStep('register'); setError(''); setNotice(''); }}
+              onClick={() => {
+                setStep('register');
+                setError('');
+                setNotice('');
+              }}
               className={`py-2 rounded-md ${step === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
             >
               Create Account
@@ -195,7 +265,9 @@ export function AuthModal({
           <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">{error}</div>
         )}
         {notice && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">{notice}</div>
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+            {notice}
+          </div>
         )}
 
         {step === 'verify' ? (
@@ -227,7 +299,11 @@ export function AuthModal({
             <button
               type="button"
               disabled={loading}
-              onClick={() => sendVerificationOtp(email.trim().toLowerCase(), fullName.trim()).catch((e) => setError(e.message))}
+              onClick={() =>
+                sendVerificationOtp((email || '').trim().toLowerCase(), (fullName || '').trim()).catch((e) =>
+                  setError(e.message)
+                )
+              }
               className="w-full text-xs text-amber-400 hover:underline"
             >
               Resend 6-Digit Code
@@ -323,4 +399,4 @@ export function AuthModal({
 }
 
 export default AuthModal;
-  
+          
