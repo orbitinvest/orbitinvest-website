@@ -24,7 +24,8 @@
     "nodemailer": "^10.6.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1"
+    "react-dom": "^19.0.1",
+    "tsx": "^4.19.3"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -35,7 +36,6 @@
     "@types/react-dom": "^19.1.2",
     "eslint": "^10.15.0",
     "tailwindcss": "^4.1.4",
-    "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^6.2.6",
     "vitest": "^5.1.2"

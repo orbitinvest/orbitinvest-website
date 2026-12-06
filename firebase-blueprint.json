@@ -15,7 +15,7 @@
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "preferredLanguage": {
           "type": "string",
-          "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"]
+          "enum": ["en", "es", "fr", "de", "pt", "ru", "it", "nl", "pl", "uk", "zh-CN", "hi", "bn", "ur", "ja", "id", "vi", "ko", "th", "tr", "ar", "fa", "he", "sw", "am", "ta", "ms"]
         },
         "withdrawalAccessApproved": { "type": "boolean" },
         "withdrawalAccessUpdatedAt": { "type": "string", "format": "date-time" },
@@ -480,16 +480,53 @@
     },
     "Notification": {
       "title": "Notification",
-      "description": "Account-scoped or broadcast platform notification.",
+      "description": "Account-scoped or targeted broadcast platform notification with deterministic event idempotency and delivery status tracking.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "account_registered", "email_verified", "deposit_submitted", "deposit_approved", "deposit_rejected",
+            "balance_credited", "withdrawal_requested", "withdrawal_access_approved", "withdrawal_access_revoked",
+            "withdrawal_approved", "withdrawal_completed", "withdrawal_rejected", "investment_created",
+            "investment_approved", "investment_completed", "investment_rejected", "reward_claimed",
+            "reward_credited", "reward_declined", "membership_payment_submitted", "membership_upgraded",
+            "membership_rejected", "account_adjustment", "account_status_changed", "security_alert",
+            "password_reset", "platform_announcement", "support_ticket_created", "support_reply"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["financial", "security", "rewards", "investments", "support", "account", "announcement"]
+        },
+        "targetTier": { "type": "string", "enum": ["ALL", "REGULAR", "BRONZE", "SILVER", "GOLD"] },
+        "actionTab": {
+          "type": "string",
+          "enum": ["overview", "deposit", "withdrawals", "investments", "transactions", "trust_premium", "support"]
+        },
         "userId": { "type": "string", "maxLength": 128 },
         "isBroadcast": { "type": "boolean" },
-        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "message": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "originalTitle": { "type": "string", "maxLength": 200 },
+        "originalMessage": { "type": "string", "maxLength": 2000 },
+        "targetLanguage": { "type": "string", "maxLength": 12 },
+        "translationStatus": { "type": "string", "maxLength": 40 },
+        "translationProvider": { "type": "string", "maxLength": 64 },
+        "financialIntegrityVerified": { "type": "boolean" },
+        "relatedEntityType": { "type": "string", "maxLength": 64 },
+        "relatedEntityId": { "type": "string", "maxLength": 128 },
+        "transactionReference": { "type": "string", "maxLength": 128 },
+        "amountCents": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 12 },
+        "inAppStatus": { "type": "string", "enum": ["delivered", "failed", "not_configured", "skipped", "pending"] },
+        "emailStatus": { "type": "string", "enum": ["delivered", "failed", "not_configured", "skipped", "pending"] },
+        "pushStatus": { "type": "string", "enum": ["delivered", "failed", "not_configured", "skipped", "pending"] },
         "severity": { "type": "string", "enum": ["info", "success", "warning", "error"] },
         "isRead": { "type": "boolean" },
+        "readAt": { "type": "string", "maxLength": 60 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "isBroadcast", "title", "message", "severity", "isRead", "createdAt"]
@@ -1530,10 +1567,10 @@
     },
     "AiAssistant": {
       "title": "AiAssistant",
-      "description": "Internal Super Admin-only ORBIT Admin Copilot configuration (Orbit AI and Orbit Intelligence permanently removed).",
+      "description": "Super Admin governed configuration for all three ORBITINVEST AI assistants (orbit_ai, orbit_intelligence, orbit_admin_copilot).",
       "type": "object",
       "properties": {
-        "key": { "type": "string", "enum": ["orbit_admin_copilot"] },
+        "key": { "type": "string", "enum": ["orbit_ai", "orbit_intelligence", "orbit_admin_copilot"] },
         "displayName": { "type": "string", "maxLength": 120 },
         "audience": { "type": "string", "maxLength": 80 },
         "status": { "type": "string", "enum": ["draft", "published", "paused"] },
@@ -1543,6 +1580,7 @@
         "publishedPrompt": { "type": "string", "maxLength": 15000 },
         "publishedKnowledge": { "type": "string", "maxLength": 25000 },
         "publishedEducation": { "type": "string", "maxLength": 25000 },
+        "allowedRoles": { "type": "array" },
         "allowedTools": { "type": "array" },
         "disallowedActions": { "type": "array" },
         "modelAlias": { "type": "string", "maxLength": 80 },
@@ -1560,16 +1598,17 @@
     },
     "AiAssistantVersion": {
       "title": "AiAssistantVersion",
-      "description": "Versioned draft/published prompts and safety rules for AI Command Centre.",
+      "description": "Versioned draft/published prompts, scripts, permissions, and safety rules for AI Command Centre.",
       "type": "object",
       "properties": {
         "versionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "assistantKey": { "type": "string", "enum": ["orbit_admin_copilot"] },
+        "assistantKey": { "type": "string", "enum": ["orbit_ai", "orbit_intelligence", "orbit_admin_copilot"] },
         "versionNumber": { "type": "integer" },
         "stage": { "type": "string", "enum": ["draft", "published", "archived"] },
         "systemPrompt": { "type": "string", "maxLength": 15000 },
         "knowledgeContent": { "type": "string", "maxLength": 25000 },
         "educationContent": { "type": "string", "maxLength": 25000 },
+        "allowedRoles": { "type": "array" },
         "allowedTools": { "type": "array" },
         "disallowedActions": { "type": "array" },
         "modelAlias": { "type": "string", "maxLength": 80 },
@@ -1693,7 +1732,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64 },
-        "defaultLanguage": { "type": "string", "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"] },
+        "defaultLanguage": { "type": "string", "enum": ["en", "es", "fr", "de", "pt", "ru", "it", "nl", "pl", "uk", "zh-CN", "hi", "bn", "ur", "ja", "id", "vi", "ko", "th", "tr", "ar", "fa", "he", "sw", "am", "ta", "ms"] },
         "enabledLanguages": { "type": "array", "items": { "type": "string" } },
         "autoTranslatePlatform": { "type": "boolean" },
         "autoTranslateSupport": { "type": "boolean" },
@@ -1715,7 +1754,7 @@
         "recipientEmail": { "type": "string", "maxLength": 254 },
         "referenceId": { "type": "string", "maxLength": 128 },
         "sourceLanguage": { "type": "string", "maxLength": 16 },
-        "targetLanguage": { "type": "string", "enum": ["en", "fr", "es", "pt", "de", "ar", "zh-CN", "hi", "yo", "ha", "ig"] },
+        "targetLanguage": { "type": "string", "enum": ["en", "es", "fr", "de", "pt", "ru", "it", "nl", "pl", "uk", "zh-CN", "hi", "bn", "ur", "ja", "id", "vi", "ko", "th", "tr", "ar", "fa", "he", "sw", "am", "ta", "ms"] },
         "originalSubject": { "type": "string", "maxLength": 240 },
         "translatedSubject": { "type": "string", "maxLength": 240 },
         "originalText": { "type": "string", "maxLength": 3500 },
@@ -1791,14 +1830,20 @@
     },
     "RewardTransaction": {
       "title": "RewardTransaction",
-      "description": "Immutable reward cash transaction ledger for Daily Check-In and Daily Shake rewards pending Super Admin financial credit authorization.",
+      "description": "Immutable reward transaction ledger for Daily Check-In, Daily Shake, and Tier-Based Customer Rewards.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
-        "source": { "type": "string", "enum": ["daily_checkin", "daily_shake", "admin_reward_adjustment"] },
+        "source": { "type": "string", "enum": ["daily_checkin", "daily_shake", "tier_reward", "admin_reward_adjustment"] },
         "sourceRefId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerTier": { "type": "string", "enum": ["REGULAR", "BRONZE", "SILVER", "GOLD"] },
+        "rewardType": { "type": "string", "enum": ["fixed_cash", "percentage_bonus", "points_xp"] },
+        "rewardFrequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "per_qualifying_event"] },
+        "rewardValue": { "type": "integer" },
+        "periodKey": { "type": "string", "maxLength": 64 },
+        "transactionReference": { "type": "string", "maxLength": 128 },
         "cashAmountCents": { "type": "integer" },
         "creditStatus": { "type": "string", "enum": ["pending_authorization", "credited", "zero_reward", "no_prize", "declined"] },
         "description": { "type": "string", "minLength": 1, "maxLength": 500 },
@@ -1811,6 +1856,142 @@
         "creditedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "source", "sourceRefId", "cashAmountCents", "creditStatus", "description", "createdAt"]
+    },
+    "CustomerRewardsConfig": {
+      "title": "CustomerRewardsConfig",
+      "description": "Permanent Super Admin configuration for tier-based customer rewards enforcing Regular < Bronze < Silver < Gold.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isEnabled": { "type": "boolean" },
+        "rewardType": { "type": "string", "enum": ["fixed_cash", "percentage_bonus", "points_xp"] },
+        "rewardFrequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "per_qualifying_event"] },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 12 },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "regularRewardValue": { "type": "integer" },
+        "bronzeRewardValue": { "type": "integer" },
+        "silverRewardValue": { "type": "integer" },
+        "goldRewardValue": { "type": "integer" },
+        "regularLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bronzeLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "silverLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "goldLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "isEnabled", "rewardType", "rewardFrequency", "currency", "timezone", "regularRewardValue", "bronzeRewardValue", "silverRewardValue", "goldRewardValue", "regularLabel", "bronzeLabel", "silverLabel", "goldLabel", "updatedBy", "updatedAt"]
+    },
+    "TierRewardClaim": {
+      "title": "TierRewardClaim",
+      "description": "Deterministic idempotent tier-based customer reward claim record preventing duplicate payouts for the same qualifying period or event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "customerTier": { "type": "string", "enum": ["REGULAR", "BRONZE", "SILVER", "GOLD"] },
+        "rewardType": { "type": "string", "enum": ["fixed_cash", "percentage_bonus", "points_xp"] },
+        "rewardFrequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "per_qualifying_event"] },
+        "configuredValue": { "type": "integer" },
+        "cashAmountCents": { "type": "integer" },
+        "xpAwarded": { "type": "integer" },
+        "periodKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "transactionReference": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rewardTxId": { "type": "string", "maxLength": 128 },
+        "creditStatus": { "type": "string", "enum": ["pending_authorization", "credited", "zero_reward", "no_prize", "declined"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "serverReceiptHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "authorizedBy": { "type": "string", "maxLength": 128 },
+        "authorizedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "customerTier", "rewardType", "rewardFrequency", "configuredValue", "cashAmountCents", "xpAwarded", "periodKey", "transactionReference", "creditStatus", "description", "serverReceiptHash", "createdAt"]
+    },
+    "NotificationTemplate": {
+      "title": "NotificationTemplate",
+      "description": "Super Admin configurable notification templates per platform event type.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "eventType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["financial", "security", "rewards", "investments", "support", "account", "announcement"] },
+        "severity": { "type": "string", "enum": ["info", "success", "warning", "error"] },
+        "titleTemplate": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "messageTemplate": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "actionTab": { "type": "string", "enum": ["overview", "deposit", "withdrawals", "investments", "transactions", "trust_premium", "support"] },
+        "inAppEnabled": { "type": "boolean" },
+        "emailEnabled": { "type": "boolean" },
+        "pushEnabled": { "type": "boolean" },
+        "isEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventType", "label", "category", "severity", "titleTemplate", "messageTemplate", "actionTab", "inAppEnabled", "emailEnabled", "pushEnabled", "isEnabled", "updatedAt"]
+    },
+    "NotificationSettings": {
+      "title": "NotificationSettings",
+      "description": "Global platform notification channel and category delivery settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["default"] },
+        "inAppEnabled": { "type": "boolean" },
+        "emailEnabled": { "type": "boolean" },
+        "pushEnabled": { "type": "boolean" },
+        "maxEmailRetries": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "financialEnabled": { "type": "boolean" },
+        "securityEnabled": { "type": "boolean" },
+        "rewardsEnabled": { "type": "boolean" },
+        "investmentsEnabled": { "type": "boolean" },
+        "supportEnabled": { "type": "boolean" },
+        "accountEnabled": { "type": "boolean" },
+        "announcementsEnabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "inAppEnabled", "emailEnabled", "pushEnabled", "maxEmailRetries", "financialEnabled", "securityEnabled", "rewardsEnabled", "investmentsEnabled", "supportEnabled", "accountEnabled", "announcementsEnabled", "updatedAt"]
+    },
+    "NotificationPreference": {
+      "title": "NotificationPreference",
+      "description": "Per-customer notification delivery preferences (in-app, email, push, and alert types).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inAppEnabled": { "type": "boolean" },
+        "emailEnabled": { "type": "boolean" },
+        "pushEnabled": { "type": "boolean" },
+        "financialAlerts": { "type": "boolean" },
+        "securityAlerts": { "type": "boolean" },
+        "rewardAlerts": { "type": "boolean" },
+        "marketingAnnouncements": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "inAppEnabled", "emailEnabled", "pushEnabled", "financialAlerts", "securityAlerts", "rewardAlerts", "marketingAnnouncements", "updatedAt"]
+    },
+    "NotificationDeliveryLog": {
+      "title": "NotificationDeliveryLog",
+      "description": "Audit log of email and push notification delivery attempts, providers, and honest failure reasons.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "eventId": { "type": "string", "maxLength": 140 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["financial", "security", "rewards", "investments", "support", "account", "announcement"] },
+        "channel": { "type": "string", "enum": ["in_app", "email", "push"] },
+        "provider": { "type": "string", "enum": ["firestore", "resend", "smtp", "web_push", "none"] },
+        "status": { "type": "string", "enum": ["delivered", "failed", "not_configured", "skipped", "pending"] },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "errorReason": { "type": "string", "maxLength": 400 },
+        "titleSnapshot": { "type": "string", "maxLength": 200 },
+        "messageSnapshot": { "type": "string", "maxLength": 500 },
+        "language": { "type": "string", "maxLength": 12 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "notificationId", "eventType", "category", "channel", "provider", "status", "attempts", "createdAt"]
     }
   },
   "firestore": {
@@ -2164,7 +2345,31 @@
     },
     "/rewardTransactions/{txId}": {
       "schema": { "$ref": "#/entities/RewardTransaction" },
-      "description": "Immutable reward transaction history for Daily Check-In and Daily Shake cash rewards."
+      "description": "Immutable reward transaction history for Daily Check-In, Daily Shake, and Tier-Based Customer Rewards."
+    },
+    "/customerRewardsConfig/{configId}": {
+      "schema": { "$ref": "#/entities/CustomerRewardsConfig" },
+      "description": "Permanent Super Admin configuration for tier-based customer rewards (Regular < Bronze < Silver < Gold)."
+    },
+    "/tierRewardClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/TierRewardClaim" },
+      "description": "Deterministic idempotent tier reward claim ledger preventing duplicate payouts per period or qualifying event."
+    },
+    "/notificationTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/NotificationTemplate" },
+      "description": "Super Admin configurable templates for platform notification events."
+    },
+    "/notificationSettings/{settingsId}": {
+      "schema": { "$ref": "#/entities/NotificationSettings" },
+      "description": "Global notification channel and category delivery settings (Super Admin write)."
+    },
+    "/notificationPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/NotificationPreference" },
+      "description": "Per-customer notification delivery preferences (owner read/write; admin read)."
+    },
+    "/notificationDeliveryLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NotificationDeliveryLog" },
+      "description": "Audit log of email and push notification delivery outcomes and retries."
     }
   }
 }

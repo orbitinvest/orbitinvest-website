@@ -26,18 +26,19 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    function isVerifiedUserDoc(u) {
+      return u.emailVerified == true || (
+        'emailVerificationProof' in u
+        && u.emailVerificationProof is string
+        && u.emailVerificationProof.matches('^v1\\.[0-9a-f]{64}$')
+      );
+    }
+
     function isVerifiedUser() {
       return hasFirebaseVerifiedEmail() || (
         isSignedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && (
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.emailVerified == true
-          || (
-            'emailVerificationProof' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
-            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.emailVerificationProof is string
-            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.emailVerificationProof.matches('^v1\\.[0-9a-f]{64}$')
-          )
-        )
+        && isVerifiedUserDoc(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
       );
     }
 
@@ -52,7 +53,7 @@ service cloud.firestore {
     // Administrator authorization strictly via active allowlist doc or verified custom claim (no hardcoded email)
     function isAdmin() {
       return hasFirebaseVerifiedEmail() && (
-        ('admin' in request.auth.token && request.auth.token.admin == true)
+        request.auth.token.get('admin', false) == true
         || (
           exists(/databases/$(database)/documents/admins/$(request.auth.uid))
           && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status == 'active'
@@ -63,7 +64,7 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return hasFirebaseVerifiedEmail() && (
-        ('super_admin' in request.auth.token && request.auth.token.super_admin == true)
+        request.auth.token.get('super_admin', false) == true
         || (
           exists(/databases/$(database)/documents/admins/$(request.auth.uid))
           && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.status == 'active'
@@ -132,6 +133,14 @@ service cloud.firestore {
       return val in ['tesla', 'spacex'];
     }
 
+    function isSupportedLanguageCode(code) {
+      return code in [
+        'en', 'es', 'fr', 'de', 'pt', 'ru', 'it', 'nl', 'pl', 'uk',
+        'zh-CN', 'hi', 'bn', 'ur', 'ja', 'id', 'vi', 'ko', 'th', 'tr',
+        'ar', 'fa', 'he', 'sw', 'am', 'ta', 'ms'
+      ];
+    }
+
     // ==================== ENTITY VALIDATION BLUEPRINTS ====================
     function isValidUser(data, uid) {
       return data.keys().hasAll(['uid', 'fullName', 'email', 'phone', 'emailVerified', 'status', 'preferredLanguage', 'createdAt', 'updatedAt'])
@@ -144,7 +153,7 @@ service cloud.firestore {
         && (!('emailVerificationMethod' in data) || data.emailVerificationMethod in ['otp', 'firebase_link', 'oauth'])
         && (!('emailVerificationProof' in data) || data.emailVerificationProof == null || (data.emailVerificationProof is string && data.emailVerificationProof.matches('^v1\\.[0-9a-f]{64}$')))
         && data.status in ['active', 'suspended']
-        && data.preferredLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig']
+        && isSupportedLanguageCode(data.preferredLanguage)
         && isOptBool(data, 'withdrawalAccessApproved')
         && (!('withdrawalAccessUpdatedAt' in data) || data.withdrawalAccessUpdatedAt == null || data.withdrawalAccessUpdatedAt is timestamp)
         && isOptString(data, 'withdrawalAccessUpdatedBy', 128)
@@ -485,22 +494,173 @@ service cloud.firestore {
         && data.resultSummary is map;
     }
 
+    function isValidNotificationEventType(val) {
+      return val is string && val.matches('^(account_registered|email_verified|deposit_submitted|deposit_approved|deposit_rejected|balance_credited|withdrawal_requested|withdrawal_access_approved|withdrawal_access_revoked|withdrawal_approved|withdrawal_completed|withdrawal_rejected|investment_created|investment_approved|investment_completed|investment_rejected|reward_claimed|reward_credited|reward_declined|membership_payment_submitted|membership_upgraded|membership_rejected|account_adjustment|account_status_changed|security_alert|password_reset|platform_announcement|support_ticket_created|support_reply)$');
+    }
+
+    function isValidNotificationCategory(val) {
+      return val is string && val.matches('^(financial|security|rewards|investments|support|account|announcement)$');
+    }
+
+    function isValidNotificationActionTab(val) {
+      return val is string && val.matches('^(overview|deposit|withdrawals|investments|transactions|trust_premium|support)$');
+    }
+
+    function isValidNotificationDeliveryStatus(val) {
+      return val is string && val.matches('^(delivered|failed|not_configured|skipped|pending)$');
+    }
+
     function isValidNotification(data, notifId) {
-      return data.keys().hasAll(['id', 'isBroadcast', 'title', 'message', 'severity', 'isRead', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'isBroadcast', 'title', 'message', 'originalTitle', 'originalMessage', 'targetLanguage', 'translationStatus', 'translationProvider', 'financialIntegrityVerified', 'severity', 'isRead', 'createdAt'])
+      return data.keys().hasOnly([
+          'id', 'eventId', 'eventType', 'category', 'targetTier', 'actionTab',
+          'userId', 'isBroadcast', 'title', 'message',
+          'originalTitle', 'originalMessage', 'targetLanguage', 'translationStatus',
+          'translationProvider', 'financialIntegrityVerified',
+          'relatedEntityType', 'relatedEntityId', 'transactionReference',
+          'amountCents', 'currency', 'inAppStatus', 'emailStatus', 'pushStatus',
+          'severity', 'isRead', 'readAt', 'createdAt'
+        ])
         && data.id == notifId
+        && ('createdAt' in data)
+        && isOptString(data, 'eventId', 140)
+        && (!('eventType' in data) || data.eventType == null || isValidNotificationEventType(data.eventType))
+        && (!('category' in data) || data.category == null || isValidNotificationCategory(data.category))
+        && (!('targetTier' in data) || data.targetTier == null || data.targetTier in ['ALL', 'REGULAR', 'BRONZE', 'SILVER', 'GOLD'])
+        && (!('actionTab' in data) || data.actionTab == null || isValidNotificationActionTab(data.actionTab))
         && isOptString(data, 'userId', 128)
         && data.isBroadcast is bool
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
         && isOptString(data, 'originalTitle', 200)
         && isOptString(data, 'originalMessage', 2000)
-        && (!('targetLanguage' in data) || data.targetLanguage == null || data.targetLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig'])
+        && (!('targetLanguage' in data) || data.targetLanguage == null || isSupportedLanguageCode(data.targetLanguage))
         && isOptString(data, 'translationStatus', 40)
         && isOptString(data, 'translationProvider', 64)
         && isOptBool(data, 'financialIntegrityVerified')
+        && isOptString(data, 'relatedEntityType', 64)
+        && isOptString(data, 'relatedEntityId', 128)
+        && isOptString(data, 'transactionReference', 128)
+        && (!('amountCents' in data) || data.amountCents == null || (data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000000))
+        && isOptString(data, 'currency', 12)
+        && (!('inAppStatus' in data) || data.inAppStatus == null || isValidNotificationDeliveryStatus(data.inAppStatus))
+        && (!('emailStatus' in data) || data.emailStatus == null || isValidNotificationDeliveryStatus(data.emailStatus))
+        && (!('pushStatus' in data) || data.pushStatus == null || isValidNotificationDeliveryStatus(data.pushStatus))
         && data.severity in ['info', 'success', 'warning', 'error']
-        && data.isRead is bool;
+        && data.isRead is bool
+        && isOptString(data, 'readAt', 60);
+    }
+
+    function isCustomerSelfEmittableNotification(data, notifId) {
+      return isSignedIn()
+        && data.userId == request.auth.uid
+        && data.isBroadcast == false
+        && data.isRead == false
+        && data.eventId == notifId
+        && data.createdAt == request.time
+        && (
+          data.eventType in ['account_registered', 'email_verified', 'security_alert', 'password_reset']
+          || (
+            isVerifiedUser()
+            && isNotSuspended()
+            && isValidId(data.relatedEntityId)
+            && (
+              (data.eventType == 'deposit_submitted'
+                && existsAfter(/databases/$(database)/documents/deposits/$(data.relatedEntityId))
+                && getAfter(/databases/$(database)/documents/deposits/$(data.relatedEntityId)).data.userId == request.auth.uid)
+              || (data.eventType == 'withdrawal_requested'
+                && existsAfter(/databases/$(database)/documents/withdrawalRequests/$(data.relatedEntityId))
+                && getAfter(/databases/$(database)/documents/withdrawalRequests/$(data.relatedEntityId)).data.userId == request.auth.uid)
+              || (data.eventType == 'investment_created'
+                && existsAfter(/databases/$(database)/documents/orderRequests/$(data.relatedEntityId))
+                && getAfter(/databases/$(database)/documents/orderRequests/$(data.relatedEntityId)).data.userId == request.auth.uid)
+              || (data.eventType == 'reward_claimed'
+                && (
+                  (existsAfter(/databases/$(database)/documents/tierRewardClaims/$(data.relatedEntityId))
+                    && getAfter(/databases/$(database)/documents/tierRewardClaims/$(data.relatedEntityId)).data.userId == request.auth.uid)
+                  || (existsAfter(/databases/$(database)/documents/dailyCheckIns/$(data.relatedEntityId))
+                    && getAfter(/databases/$(database)/documents/dailyCheckIns/$(data.relatedEntityId)).data.userId == request.auth.uid)
+                  || (existsAfter(/databases/$(database)/documents/dailyShakeEntries/$(data.relatedEntityId))
+                    && getAfter(/databases/$(database)/documents/dailyShakeEntries/$(data.relatedEntityId)).data.userId == request.auth.uid)
+                ))
+              || (data.eventType == 'membership_payment_submitted'
+                && existsAfter(/databases/$(database)/documents/membershipPayments/$(data.relatedEntityId))
+                && getAfter(/databases/$(database)/documents/membershipPayments/$(data.relatedEntityId)).data.userId == request.auth.uid)
+              || (data.eventType == 'support_ticket_created'
+                && existsAfter(/databases/$(database)/documents/supportTickets/$(data.relatedEntityId))
+                && getAfter(/databases/$(database)/documents/supportTickets/$(data.relatedEntityId)).data.userId == request.auth.uid)
+            )
+          )
+        );
+    }
+
+    function isValidNotificationTemplate(data, templateId) {
+      return data.keys().hasOnly(['id', 'eventType', 'label', 'category', 'severity', 'titleTemplate', 'messageTemplate', 'actionTab', 'inAppEnabled', 'emailEnabled', 'pushEnabled', 'isEnabled', 'updatedBy', 'updatedAt'])
+        && data.id == templateId
+        && ('updatedAt' in data)
+        && isValidNotificationEventType(data.eventType)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && isValidNotificationCategory(data.category)
+        && data.severity in ['info', 'success', 'warning', 'error']
+        && data.titleTemplate is string && data.titleTemplate.size() >= 1 && data.titleTemplate.size() <= 200
+        && data.messageTemplate is string && data.messageTemplate.size() >= 1 && data.messageTemplate.size() <= 2000
+        && isValidNotificationActionTab(data.actionTab)
+        && data.inAppEnabled is bool
+        && data.emailEnabled is bool
+        && data.pushEnabled is bool
+        && data.isEnabled is bool
+        && isOptString(data, 'updatedBy', 128);
+    }
+
+    function isValidNotificationSettings(data, settingsId) {
+      return data.keys().hasOnly(['id', 'inAppEnabled', 'emailEnabled', 'pushEnabled', 'maxEmailRetries', 'financialEnabled', 'securityEnabled', 'rewardsEnabled', 'investmentsEnabled', 'supportEnabled', 'accountEnabled', 'announcementsEnabled', 'updatedBy', 'updatedAt'])
+        && data.id == settingsId
+        && settingsId == 'default'
+        && ('updatedAt' in data)
+        && data.inAppEnabled is bool
+        && data.emailEnabled is bool
+        && data.pushEnabled is bool
+        && data.maxEmailRetries is int && data.maxEmailRetries >= 1 && data.maxEmailRetries <= 5
+        && data.financialEnabled is bool
+        && data.securityEnabled is bool
+        && data.rewardsEnabled is bool
+        && data.investmentsEnabled is bool
+        && data.supportEnabled is bool
+        && data.accountEnabled is bool
+        && data.announcementsEnabled is bool
+        && isOptString(data, 'updatedBy', 128);
+    }
+
+    function isValidNotificationPreference(data, uid) {
+      return data.keys().hasOnly(['userId', 'inAppEnabled', 'emailEnabled', 'pushEnabled', 'financialAlerts', 'securityAlerts', 'rewardAlerts', 'marketingAnnouncements', 'updatedAt'])
+        && data.userId == uid
+        && ('updatedAt' in data)
+        && data.inAppEnabled is bool
+        && data.emailEnabled is bool
+        && data.pushEnabled is bool
+        && data.financialAlerts is bool
+        && data.securityAlerts is bool
+        && data.rewardAlerts is bool
+        && data.marketingAnnouncements is bool;
+    }
+
+    function isValidNotificationDeliveryLog(data, logId) {
+      return data.keys().hasOnly(['id', 'notificationId', 'eventId', 'userId', 'recipientEmail', 'eventType', 'category', 'channel', 'provider', 'status', 'attempts', 'errorReason', 'titleSnapshot', 'messageSnapshot', 'language', 'createdAt', 'updatedAt'])
+        && data.id == logId
+        && ('createdAt' in data)
+        && data.notificationId is string && data.notificationId.size() >= 1 && data.notificationId.size() <= 128
+        && isOptString(data, 'eventId', 140)
+        && isOptString(data, 'userId', 128)
+        && isOptString(data, 'recipientEmail', 254)
+        && data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 64
+        && isValidNotificationCategory(data.category)
+        && data.channel in ['in_app', 'email', 'push']
+        && data.provider in ['firestore', 'resend', 'smtp', 'web_push', 'none']
+        && isValidNotificationDeliveryStatus(data.status)
+        && data.attempts is int && data.attempts >= 0 && data.attempts <= 20
+        && isOptString(data, 'errorReason', 400)
+        && isOptString(data, 'titleSnapshot', 200)
+        && isOptString(data, 'messageSnapshot', 500)
+        && (!('language' in data) || data.language == null || isSupportedLanguageCode(data.language));
     }
 
     function isValidSupportTicket(data, ticketId) {
@@ -513,11 +673,11 @@ service cloud.firestore {
         && isOptString(data, 'phone', 40)
         && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 200
         && data.message is string && data.message.size() >= 5 && data.message.size() <= 3000
-        && (!('customerLanguage' in data) || data.customerLanguage == null || data.customerLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig'])
+        && (!('customerLanguage' in data) || data.customerLanguage == null || isSupportedLanguageCode(data.customerLanguage))
         && data.status in ['open', 'in_progress', 'resolved']
         && isOptString(data, 'adminReply', 3000)
         && isOptString(data, 'adminReplyOriginal', 3000)
-        && (!('adminReplyLanguage' in data) || data.adminReplyLanguage == null || data.adminReplyLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig'])
+        && (!('adminReplyLanguage' in data) || data.adminReplyLanguage == null || isSupportedLanguageCode(data.adminReplyLanguage))
         && isOptString(data, 'translationStatus', 40)
         && isOptString(data, 'translationProvider', 64)
         && isOptBool(data, 'financialIntegrityVerified')
@@ -536,9 +696,8 @@ service cloud.firestore {
     }
 
     function isValidIntelligenceCorrection(data, corrId) {
-      return data.keys().hasAll(['id', 'tableName', 'recordId', 'fieldName', 'reason', 'adminActor', 'createdAt'])
-        && data.keys().hasOnly(['id', 'tableName', 'recordId', 'fieldName', 'previousValue', 'newValue', 'reason', 'adminActor', 'createdAt'])
-        && data.id == corrId
+      return data.keys().hasOnly(['id', 'tableName', 'recordId', 'fieldName', 'previousValue', 'newValue', 'reason', 'adminActor', 'createdAt'])
+        && data.id == corrId && ('createdAt' in data)
         && data.tableName is string && data.tableName.size() <= 80
         && data.recordId is string && data.recordId.size() <= 128
         && data.fieldName is string && data.fieldName.size() <= 80
@@ -549,8 +708,7 @@ service cloud.firestore {
     }
 
     function isValidDataProvider(data, providerId) {
-      return data.keys().hasAll(['id', 'name', 'category', 'status', 'baseUrl', 'rateLimitPerMin', 'configPresent'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'status', 'baseUrl', 'rateLimitPerMin', 'requestsWindowCount', 'windowStartedAt', 'lastSuccessAt', 'lastErrorAt', 'lastErrorMessage', 'configPresent', 'updatedAt'])
+      return data.keys().hasOnly(['id', 'name', 'category', 'status', 'baseUrl', 'rateLimitPerMin', 'requestsWindowCount', 'windowStartedAt', 'lastSuccessAt', 'lastErrorAt', 'lastErrorMessage', 'configPresent', 'updatedAt'])
         && data.id == providerId
         && data.name is string && data.name.size() <= 120
         && data.category is string && data.category.size() <= 60
@@ -566,9 +724,8 @@ service cloud.firestore {
     }
 
     function isValidDataQualityWarning(data, warningId) {
-      return data.keys().hasAll(['id', 'severity', 'category', 'message', 'isResolved', 'createdAt'])
-        && data.keys().hasOnly(['id', 'severity', 'category', 'companyId', 'message', 'sourceTable', 'isResolved', 'createdAt', 'resolvedAt'])
-        && data.id == warningId
+      return data.keys().hasOnly(['id', 'severity', 'category', 'companyId', 'message', 'sourceTable', 'isResolved', 'createdAt', 'resolvedAt'])
+        && data.id == warningId && ('createdAt' in data)
         && data.severity in ['info', 'warning', 'error']
         && data.category is string && data.category.size() <= 80
         && isOptString(data, 'companyId', 30)
@@ -579,9 +736,8 @@ service cloud.firestore {
     }
 
     function isValidSyncLog(data, logId) {
-      return data.keys().hasAll(['id', 'jobName', 'providerId', 'status', 'recordsProcessed', 'recordsInserted', 'recordsUpdated', 'duplicatesSkipped', 'durationMs', 'startedAt', 'completedAt'])
-        && data.keys().hasOnly(['id', 'jobName', 'providerId', 'companyId', 'status', 'recordsProcessed', 'recordsInserted', 'recordsUpdated', 'duplicatesSkipped', 'recordsRejected', 'recordsFailed', 'durationMs', 'httpStatus', 'errorMessage', 'startedAt', 'completedAt'])
-        && data.id == logId
+      return data.keys().hasOnly(['id', 'jobName', 'providerId', 'companyId', 'status', 'recordsProcessed', 'recordsInserted', 'recordsUpdated', 'duplicatesSkipped', 'recordsRejected', 'recordsFailed', 'durationMs', 'httpStatus', 'errorMessage', 'startedAt', 'completedAt'])
+        && data.id == logId && ('startedAt' in data) && ('completedAt' in data)
         && data.jobName is string && data.jobName.size() <= 120
         && data.providerId is string && data.providerId.size() <= 64
         && isOptString(data, 'companyId', 30)
@@ -595,16 +751,14 @@ service cloud.firestore {
     }
 
     function isValidPublicStateBundle(data, bundleId) {
-      return data.keys().hasAll(['bundleId', 'payload', 'updatedAt'])
-        && data.keys().hasOnly(['bundleId', 'payload', 'updatedAt'])
-        && data.bundleId == bundleId
+      return data.keys().hasOnly(['bundleId', 'payload', 'updatedAt'])
+        && data.bundleId == bundleId && ('updatedAt' in data)
         && data.payload is map;
     }
 
     function isValidCompanyProfile(data, companyId) {
-      return data.keys().hasAll(['id', 'name', 'listingStatus', 'tickerOrStatus', 'headquarters', 'foundedYear', 'leadership', 'summary', 'operationsOverview', 'disclosureNote', 'publicationStatus', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'listingStatus', 'tickerOrStatus', 'ipoSymbol', 'ipoExchange', 'cik', 'headquarters', 'foundedYear', 'leadership', 'summary', 'operationsOverview', 'disclosureNote', 'publicationStatus', 'updatedAt'])
-        && data.id == companyId && isCompanyId(companyId)
+      return data.keys().hasOnly(['id', 'name', 'listingStatus', 'tickerOrStatus', 'ipoSymbol', 'ipoExchange', 'cik', 'headquarters', 'foundedYear', 'leadership', 'summary', 'operationsOverview', 'disclosureNote', 'publicationStatus', 'updatedAt'])
+        && data.id == companyId && isCompanyId(companyId) && ('updatedAt' in data)
         && data.name is string && data.name.size() <= 200
         && data.listingStatus in ['public', 'private']
         && data.tickerOrStatus is string && data.tickerOrStatus.size() <= 120
@@ -621,9 +775,8 @@ service cloud.firestore {
     }
 
     function isValidCompanyIpoInfo(data, companyId) {
-      return data.keys().hasAll(['companyId', 'exchange', 'ticker', 'ipoDate', 'ipoPriceCents', 'ipoPriceDisplay', 'verificationStatus', 'updatedAt'])
-        && data.keys().hasOnly(['companyId', 'exchange', 'ticker', 'ipoDate', 'pricingDate', 'ipoPriceCents', 'ipoPriceDisplay', 'sharesOffered', 'greenshoeShares', 'grossProceedsUsd', 'impliedIpoValuationUsd', 'underwriters', 's1FilingDate', 'prospectusUrl', 'notes', 'verificationStatus', 'updatedAt'])
-        && data.companyId == companyId && isCompanyId(companyId)
+      return data.keys().hasOnly(['companyId', 'exchange', 'ticker', 'ipoDate', 'pricingDate', 'ipoPriceCents', 'ipoPriceDisplay', 'sharesOffered', 'greenshoeShares', 'grossProceedsUsd', 'impliedIpoValuationUsd', 'underwriters', 's1FilingDate', 'prospectusUrl', 'notes', 'verificationStatus', 'updatedAt'])
+        && data.companyId == companyId && isCompanyId(companyId) && ('updatedAt' in data)
         && data.exchange is string && data.exchange.size() <= 40
         && data.ticker is string && data.ticker.size() <= 20
         && data.ipoDate is string && data.ipoDate.size() <= 40
@@ -638,9 +791,8 @@ service cloud.firestore {
     }
 
     function isValidCompanyShareInfo(data, companyId) {
-      return data.keys().hasAll(['companyId', 'ticker', 'exchange', 'shareClass', 'votingRights', 'splitHistory', 'dividendPolicy', 'sourceName', 'sourceUrl', 'verificationStatus', 'updatedAt'])
-        && data.keys().hasOnly(['companyId', 'ticker', 'exchange', 'cik', 'ein', 'shareClass', 'votingRights', 'sharesOutstanding', 'sharesOutstandingAsOf', 'floatShares', 'parValue', 'splitHistory', 'dividendPolicy', 'sourceName', 'sourceUrl', 'verificationStatus', 'updatedAt'])
-        && data.companyId == companyId && isCompanyId(companyId)
+      return data.keys().hasOnly(['companyId', 'ticker', 'exchange', 'cik', 'ein', 'shareClass', 'votingRights', 'sharesOutstanding', 'sharesOutstandingAsOf', 'floatShares', 'parValue', 'splitHistory', 'dividendPolicy', 'sourceName', 'sourceUrl', 'verificationStatus', 'updatedAt'])
+        && data.companyId == companyId && isCompanyId(companyId) && ('updatedAt' in data)
         && data.ticker is string && data.ticker.size() <= 20
         && data.exchange is string && data.exchange.size() <= 40
         && isOptString(data, 'cik', 20) && isOptString(data, 'ein', 30)
@@ -656,8 +808,7 @@ service cloud.firestore {
     }
 
     function isValidCompanyDevelopment(data, devId) {
-      return data.keys().hasAll(['id', 'companyId', 'title', 'category', 'eventDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus'])
-        && data.keys().hasOnly(['id', 'companyId', 'title', 'category', 'eventDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus'])
+      return data.keys().hasOnly(['id', 'companyId', 'title', 'category', 'eventDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus'])
         && data.id == devId
         && isCompanyId(data.companyId)
         && data.title is string && data.title.size() <= 300
@@ -671,8 +822,7 @@ service cloud.firestore {
     }
 
     function isValidCompanyAnnouncement(data, annId) {
-      return data.keys().hasAll(['id', 'companyId', 'title', 'announcementDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus'])
-        && data.keys().hasOnly(['id', 'companyId', 'title', 'announcementDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'category', 'isOfficialCommunication', 'externalId', 'fetchedAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'title', 'announcementDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'category', 'isOfficialCommunication', 'externalId', 'fetchedAt'])
         && data.id == annId
         && isCompanyId(data.companyId)
         && data.title is string && data.title.size() <= 300
@@ -687,8 +837,7 @@ service cloud.firestore {
     }
 
     function isValidCompanyFinancial(data, finId) {
-      return data.keys().hasAll(['id', 'companyId', 'metricLabel', 'metricValue', 'periodLabel', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus'])
-        && data.keys().hasOnly(['id', 'companyId', 'metricLabel', 'metricValue', 'periodLabel', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'reportingPeriod', 'filingDate', 'formType', 'fetchedAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'metricLabel', 'metricValue', 'periodLabel', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'reportingPeriod', 'filingDate', 'formType', 'fetchedAt'])
         && data.id == finId
         && isCompanyId(data.companyId)
         && data.metricLabel is string && data.metricLabel.size() <= 200
@@ -704,8 +853,7 @@ service cloud.firestore {
     }
 
     function isValidCompanyFinancialStatement(data, stmtId) {
-      return data.keys().hasAll(['id', 'companyId', 'statementType', 'fiscalPeriod', 'fiscalYear', 'formType', 'periodEndDate', 'filingDate', 'lineCode', 'lineLabel', 'amountUsd', 'unit', 'xbrlTag', 'sourceName', 'sourceUrl', 'verificationStatus'])
-        && data.keys().hasOnly(['id', 'companyId', 'statementType', 'fiscalPeriod', 'fiscalYear', 'formType', 'periodEndDate', 'filingDate', 'lineCode', 'lineLabel', 'amountUsd', 'unit', 'xbrlTag', 'sourceName', 'sourceUrl', 'verificationStatus', 'createdAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'statementType', 'fiscalPeriod', 'fiscalYear', 'formType', 'periodEndDate', 'filingDate', 'lineCode', 'lineLabel', 'amountUsd', 'unit', 'xbrlTag', 'sourceName', 'sourceUrl', 'verificationStatus', 'createdAt'])
         && data.id == stmtId
         && isCompanyId(data.companyId)
         && data.statementType in ['income', 'balance_sheet', 'cash_flow']
@@ -725,8 +873,7 @@ service cloud.firestore {
     }
 
     function isValidCompanyReport(data, reportId) {
-      return data.keys().hasAll(['id', 'companyId', 'reportCategory', 'title', 'formType', 'filingDate', 'summary', 'documentUrl', 'sourceName', 'verificationStatus'])
-        && data.keys().hasOnly(['id', 'companyId', 'reportCategory', 'title', 'formType', 'fiscalPeriod', 'filingDate', 'accessionNumber', 'summary', 'documentUrl', 'sourceName', 'verificationStatus', 'createdAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'reportCategory', 'title', 'formType', 'fiscalPeriod', 'filingDate', 'accessionNumber', 'summary', 'documentUrl', 'sourceName', 'verificationStatus', 'createdAt'])
         && data.id == reportId
         && isCompanyId(data.companyId)
         && data.reportCategory is string && data.reportCategory.size() <= 60
@@ -742,8 +889,7 @@ service cloud.firestore {
     }
 
     function isValidSecFiling(data, filingId) {
-      return data.keys().hasAll(['id', 'companyId', 'cik', 'accessionNumber', 'formType', 'filingDate', 'reportDate', 'description', 'documentUrl', 'sourceName'])
-        && data.keys().hasOnly(['id', 'companyId', 'cik', 'accessionNumber', 'formType', 'filingDate', 'reportDate', 'description', 'documentUrl', 'sourceName', 'fetchedAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'cik', 'accessionNumber', 'formType', 'filingDate', 'reportDate', 'description', 'documentUrl', 'sourceName', 'fetchedAt'])
         && data.id == filingId
         && isCompanyId(data.companyId)
         && data.cik is string && data.cik.size() <= 20
@@ -758,8 +904,7 @@ service cloud.firestore {
     }
 
     function isValidResearchReport(data, reportId) {
-      return data.keys().hasAll(['id', 'companyId', 'title', 'reportType', 'publicationDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride'])
-        && data.keys().hasOnly(['id', 'companyId', 'title', 'reportType', 'publicationDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride', 'createdAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'title', 'reportType', 'publicationDate', 'summary', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride', 'createdAt'])
         && data.id == reportId
         && isCompanyId(data.companyId)
         && data.title is string && data.title.size() <= 300
@@ -774,8 +919,7 @@ service cloud.firestore {
     }
 
     function isValidSpaceXValuation(data, valId) {
-      return data.keys().hasAll(['id', 'companyId', 'classificationCode', 'classificationLabel', 'title', 'valuationDisplay', 'sharePriceDisplay', 'valuationDate', 'roundName', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride'])
-        && data.keys().hasOnly(['id', 'companyId', 'classificationCode', 'classificationLabel', 'title', 'valuationUsd', 'sharePriceUsd', 'valuationDisplay', 'sharePriceDisplay', 'valuationDate', 'roundName', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride', 'currency', 'isOfficialDisclosure', 'fetchedAt', 'createdAt', 'updatedAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'classificationCode', 'classificationLabel', 'title', 'valuationUsd', 'sharePriceUsd', 'valuationDisplay', 'sharePriceDisplay', 'valuationDate', 'roundName', 'notes', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'isManualOverride', 'currency', 'isOfficialDisclosure', 'fetchedAt', 'createdAt', 'updatedAt'])
         && data.id == valId
         && data.companyId == 'spacex'
         && data.classificationCode in ['A', 'B', 'C', 'D', 'E']
@@ -797,8 +941,7 @@ service cloud.firestore {
     }
 
     function isValidMajorInvestor(data, invId) {
-      return data.keys().hasAll(['id', 'companyId', 'investorName', 'investorType', 'ownershipPercent', 'shareholdingOrValue', 'reportingDate', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'sortOrder'])
-        && data.keys().hasOnly(['id', 'companyId', 'investorName', 'investorType', 'investorCategory', 'filingForm', 'ownershipPercent', 'sharesHeld', 'marketValueUsd', 'shareholdingOrValue', 'reportingDate', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'sortOrder', 'isManualOverride', 'isCompletePosition', 'disclosureTier', 'fetchedAt', 'lastVerifiedAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'investorName', 'investorType', 'investorCategory', 'filingForm', 'ownershipPercent', 'sharesHeld', 'marketValueUsd', 'shareholdingOrValue', 'reportingDate', 'sourceName', 'sourceUrl', 'verificationStatus', 'publicationStatus', 'sortOrder', 'isManualOverride', 'isCompletePosition', 'disclosureTier', 'fetchedAt', 'lastVerifiedAt'])
         && data.id == invId
         && isCompanyId(data.companyId)
         && data.investorName is string && data.investorName.size() <= 200
@@ -819,8 +962,7 @@ service cloud.firestore {
     }
 
     function isValidInvestorOwnershipHistory(data, histId) {
-      return data.keys().hasAll(['id', 'companyId', 'investorName', 'reportingDate', 'filingForm', 'ownershipPercent', 'disclosureTier', 'sourceUrl'])
-        && data.keys().hasOnly(['id', 'investorId', 'companyId', 'investorName', 'reportingDate', 'filingForm', 'accessionNumber', 'sharesHeld', 'sharesDelta', 'ownershipPercent', 'disclosureTier', 'sourceUrl', 'createdAt'])
+      return data.keys().hasOnly(['id', 'investorId', 'companyId', 'investorName', 'reportingDate', 'filingForm', 'accessionNumber', 'sharesHeld', 'sharesDelta', 'ownershipPercent', 'disclosureTier', 'sourceUrl', 'createdAt'])
         && data.id == histId
         && isOptString(data, 'investorId', 128)
         && isCompanyId(data.companyId)
@@ -835,8 +977,7 @@ service cloud.firestore {
     }
 
     function isValidMarketQuote(data, symbol) {
-      return data.keys().hasAll(['symbol', 'companyId', 'exchange', 'currency', 'marketStatus', 'isMarketOpen', 'providerId', 'isStale', 'sourceAttribution'])
-        && data.keys().hasOnly(['symbol', 'companyId', 'exchange', 'currency', 'price', 'openPrice', 'highPrice', 'lowPrice', 'previousClose', 'changeAmount', 'changePercent', 'volume', 'marketCap', 'sharesOutstanding', 'marketStatus', 'isMarketOpen', 'providerId', 'providerTimestamp', 'fetchedAt', 'isStale', 'staleReason', 'sourceAttribution'])
+      return data.keys().hasOnly(['symbol', 'companyId', 'exchange', 'currency', 'price', 'openPrice', 'highPrice', 'lowPrice', 'previousClose', 'changeAmount', 'changePercent', 'volume', 'marketCap', 'sharesOutstanding', 'marketStatus', 'isMarketOpen', 'providerId', 'providerTimestamp', 'fetchedAt', 'isStale', 'staleReason', 'sourceAttribution'])
         && data.symbol == symbol
         && isCompanyId(data.companyId)
         && data.exchange is string && data.exchange.size() <= 40
@@ -854,8 +995,7 @@ service cloud.firestore {
     }
 
     function isValidMarketPriceHistory(data, pointId) {
-      return data.keys().hasAll(['id', 'symbol', 'companyId', 'tradeDate', 'intervalType', 'openPrice', 'highPrice', 'lowPrice', 'closePrice', 'volume', 'currency', 'providerId'])
-        && data.keys().hasOnly(['id', 'symbol', 'companyId', 'tradeDate', 'intervalType', 'openPrice', 'highPrice', 'lowPrice', 'closePrice', 'volume', 'currency', 'providerId', 'fetchedAt'])
+      return data.keys().hasOnly(['id', 'symbol', 'companyId', 'tradeDate', 'intervalType', 'openPrice', 'highPrice', 'lowPrice', 'closePrice', 'volume', 'currency', 'providerId', 'fetchedAt'])
         && data.id == pointId
         && data.symbol is string && data.symbol.size() <= 20
         && isCompanyId(data.companyId)
@@ -872,8 +1012,7 @@ service cloud.firestore {
     }
 
     function isValidMarketCapHistory(data, snapId) {
-      return data.keys().hasAll(['id', 'companyId', 'symbol', 'recordDate', 'sharePriceCents', 'marketCapUsd', 'sourceProvider', 'isOfficialSnapshot'])
-        && data.keys().hasOnly(['id', 'companyId', 'symbol', 'recordDate', 'sharePriceCents', 'sharesOutstanding', 'marketCapUsd', 'sourceProvider', 'isOfficialSnapshot', 'createdAt'])
+      return data.keys().hasOnly(['id', 'companyId', 'symbol', 'recordDate', 'sharePriceCents', 'sharesOutstanding', 'marketCapUsd', 'sourceProvider', 'isOfficialSnapshot', 'createdAt'])
         && data.id == snapId
         && isCompanyId(data.companyId)
         && data.symbol is string && data.symbol.size() <= 20
@@ -886,8 +1025,7 @@ service cloud.firestore {
     }
 
     function isValidCurrencyRate(data, pairId) {
-      return data.keys().hasAll(['id', 'baseCurrency', 'quoteCurrency', 'rate', 'providerId', 'isStale'])
-        && data.keys().hasOnly(['id', 'baseCurrency', 'quoteCurrency', 'rate', 'providerId', 'providerTimestamp', 'fetchedAt', 'isStale', 'staleReason'])
+      return data.keys().hasOnly(['id', 'baseCurrency', 'quoteCurrency', 'rate', 'providerId', 'providerTimestamp', 'fetchedAt', 'isStale', 'staleReason'])
         && data.id == pairId
         && data.baseCurrency is string && data.baseCurrency.size() <= 10
         && data.quoteCurrency is string && data.quoteCurrency.size() <= 10
@@ -898,8 +1036,7 @@ service cloud.firestore {
     }
 
     function isValidCurrencyRateHistory(data, histId) {
-      return data.keys().hasAll(['id', 'baseCurrency', 'quoteCurrency', 'rateDate', 'rate', 'providerId'])
-        && data.keys().hasOnly(['id', 'baseCurrency', 'quoteCurrency', 'rateDate', 'rate', 'providerId', 'fetchedAt'])
+      return data.keys().hasOnly(['id', 'baseCurrency', 'quoteCurrency', 'rateDate', 'rate', 'providerId', 'fetchedAt'])
         && data.id == histId
         && data.baseCurrency is string && data.baseCurrency.size() <= 10
         && data.quoteCurrency is string && data.quoteCurrency.size() <= 10
@@ -914,8 +1051,7 @@ service cloud.firestore {
     }
 
     function isValidTrustPremiumConfig(data, configId) {
-      return data.keys().hasAll(['id', 'isEnabled', 'bronzeThresholdCents', 'silverThresholdCents', 'goldThresholdCents', 'qualificationCurrency', 'checkinTimezone', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'isEnabled', 'bronzeEnabled', 'silverEnabled', 'goldEnabled', 'bronzeThresholdCents', 'silverThresholdCents', 'goldThresholdCents', 'bronzeRequirementNote', 'silverRequirementNote', 'goldRequirementNote', 'qualificationCurrency', 'eligibleSources', 'maintainBalanceRequired', 'minHoldingDays', 'membershipValidityDays', 'renewalRequired', 'gracePeriodDays', 'checkinEnabled', 'checkinCashRewardEnabled', 'checkinCashRewardCents', 'checkinStreakBonusCashCents', 'checkinDailyXp', 'checkinStreakBonusEnabled', 'checkinStreakBonusEveryDays', 'checkinStreakBonusXp', 'checkinTimezone', 'xpEnabled', 'xpDailyCap', 'xpExpiryDays', 'xpRedemptionEnabled', 'updatedAt'])
+      return data.keys().hasOnly(['id', 'isEnabled', 'bronzeEnabled', 'silverEnabled', 'goldEnabled', 'bronzeThresholdCents', 'silverThresholdCents', 'goldThresholdCents', 'bronzeRequirementNote', 'silverRequirementNote', 'goldRequirementNote', 'qualificationCurrency', 'eligibleSources', 'maintainBalanceRequired', 'minHoldingDays', 'membershipValidityDays', 'renewalRequired', 'gracePeriodDays', 'checkinEnabled', 'checkinCashRewardEnabled', 'checkinCashRewardCents', 'checkinStreakBonusCashCents', 'checkinDailyXp', 'checkinStreakBonusEnabled', 'checkinStreakBonusEveryDays', 'checkinStreakBonusXp', 'checkinTimezone', 'xpEnabled', 'xpDailyCap', 'xpExpiryDays', 'xpRedemptionEnabled', 'updatedAt'])
         && data.id == configId
         && data.isEnabled is bool
         && isOptBool(data, 'bronzeEnabled') && isOptBool(data, 'silverEnabled') && isOptBool(data, 'goldEnabled')
@@ -946,8 +1082,7 @@ service cloud.firestore {
     }
 
     function isValidTrustPremiumMembership(data, uid) {
-      return data.keys().hasAll(['userId', 'currentTier', 'status', 'verifiedQualifyingCents', 'isManualOverride', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'currentTier', 'status', 'verifiedQualifyingCents', 'paidQualificationCents', 'lastMembershipPaymentId', 'isManualOverride', 'manualOverrideTier', 'manualOverrideReason', 'qualifiedAt', 'expiresAt', 'graceUntil', 'updatedAt'])
+      return data.keys().hasOnly(['userId', 'currentTier', 'status', 'verifiedQualifyingCents', 'paidQualificationCents', 'lastMembershipPaymentId', 'isManualOverride', 'manualOverrideTier', 'manualOverrideReason', 'qualifiedAt', 'expiresAt', 'graceUntil', 'updatedAt'])
         && data.userId == uid
         && isTrustTier(data.currentTier)
         && data.status in ['not_qualified', 'active', 'grace_period', 'expired', 'suspended', 'manual_override']
@@ -964,8 +1099,7 @@ service cloud.firestore {
     }
 
     function isValidTrustPremiumBenefit(data, benefitId) {
-      return data.keys().hasAll(['id', 'tier', 'code', 'title', 'description', 'benefitType', 'valuePercent', 'isEnabled'])
-        && data.keys().hasOnly(['id', 'tier', 'code', 'title', 'description', 'benefitType', 'valuePercent', 'isEnabled', 'sortOrder'])
+      return data.keys().hasOnly(['id', 'tier', 'code', 'title', 'description', 'benefitType', 'valuePercent', 'isEnabled', 'sortOrder'])
         && data.id == benefitId
         && data.tier in ['BRONZE', 'SILVER', 'GOLD']
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
@@ -979,8 +1113,7 @@ service cloud.firestore {
     }
 
     function isValidTrustPremiumHistory(data, histId) {
-      return data.keys().hasAll(['id', 'userId', 'eventType', 'previousTier', 'newTier', 'newStatus', 'verifiedQualifyingCents', 'reason', 'actor', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'eventType', 'previousTier', 'newTier', 'previousStatus', 'newStatus', 'verifiedQualifyingCents', 'reason', 'actor', 'createdAt'])
+      return data.keys().hasOnly(['id', 'userId', 'eventType', 'previousTier', 'newTier', 'previousStatus', 'newStatus', 'verifiedQualifyingCents', 'reason', 'actor', 'createdAt'])
         && data.id == histId
         && isValidId(data.userId)
         && data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 64
@@ -995,8 +1128,7 @@ service cloud.firestore {
     }
 
     function isValidOrbitXpAccount(data, uid) {
-      return data.keys().hasAll(['userId', 'balanceXp', 'lifetimeEarnedXp', 'lifetimeRedeemedXp', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'balanceXp', 'lifetimeEarnedXp', 'lifetimeRedeemedXp', 'updatedAt'])
+      return data.keys().hasOnly(['userId', 'balanceXp', 'lifetimeEarnedXp', 'lifetimeRedeemedXp', 'updatedAt'])
         && data.userId == uid
         && isNonNegInt(data.balanceXp)
         && isNonNegInt(data.lifetimeEarnedXp)
@@ -1005,8 +1137,7 @@ service cloud.firestore {
     }
 
     function isValidOrbitXpTransaction(data, txId) {
-      return data.keys().hasAll(['id', 'userId', 'direction', 'activityCode', 'xpAmount', 'balanceAfterXp', 'idempotencyKey', 'description', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'direction', 'activityCode', 'xpAmount', 'balanceAfterXp', 'idempotencyKey', 'description', 'createdAt'])
+      return data.keys().hasOnly(['id', 'userId', 'direction', 'activityCode', 'xpAmount', 'balanceAfterXp', 'idempotencyKey', 'description', 'createdAt'])
         && data.id == txId
         && isValidId(data.userId)
         && data.direction in ['credit', 'debit', 'expire']
@@ -1019,9 +1150,8 @@ service cloud.firestore {
     }
 
     function isValidDailyCheckIn(data, checkInId) {
-      return data.keys().hasAll(['id', 'userId', 'checkinDate', 'timezone', 'streakCount', 'xpAwarded', 'bonusXp', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'checkinDate', 'timezone', 'streakCount', 'xpAwarded', 'bonusXp', 'cashRewardCents', 'bonusCashCents', 'creditStatus', 'rewardTxId', 'createdAt'])
-        && data.id == checkInId
+      return data.keys().hasOnly(['id', 'userId', 'checkinDate', 'timezone', 'streakCount', 'xpAwarded', 'bonusXp', 'cashRewardCents', 'bonusCashCents', 'creditStatus', 'rewardTxId', 'createdAt'])
+        && data.id == checkInId && ('createdAt' in data)
         && isValidId(data.userId)
         && data.checkinDate is string && data.checkinDate.size() == 10 && data.checkinDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
@@ -1035,9 +1165,8 @@ service cloud.firestore {
     }
 
     function isValidMembershipPayment(data, paymentId) {
-      return data.keys().hasAll(['id', 'userId', 'customerEmail', 'requestedTier', 'amountCents', 'currency', 'paymentMethod', 'paymentReference', 'status', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'customerEmail', 'requestedTier', 'amountCents', 'currency', 'paymentMethod', 'paymentReference', 'customerNote', 'status', 'adminNote', 'approvedBy', 'createdAt', 'reviewedAt'])
-        && data.id == paymentId
+      return data.keys().hasOnly(['id', 'userId', 'customerEmail', 'requestedTier', 'amountCents', 'currency', 'paymentMethod', 'paymentReference', 'customerNote', 'status', 'adminNote', 'approvedBy', 'createdAt', 'reviewedAt'])
+        && data.id == paymentId && ('createdAt' in data)
         && isValidId(data.userId)
         && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254
         && data.requestedTier in ['BRONZE', 'SILVER', 'GOLD']
@@ -1053,8 +1182,7 @@ service cloud.firestore {
     }
 
     function isValidDailyShakeConfig(data, configId) {
-      return data.keys().hasAll(['id', 'isEnabled', 'dailyParticipationLimitPerUser', 'dailyRewardBudgetCents', 'timezone', 'prizes', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'isEnabled', 'dailyParticipationLimitPerUser', 'dailyRewardBudgetCents', 'maxPrizeCents', 'timezone', 'prizes', 'updatedAt'])
+      return data.keys().hasOnly(['id', 'isEnabled', 'dailyParticipationLimitPerUser', 'dailyRewardBudgetCents', 'maxPrizeCents', 'timezone', 'prizes', 'updatedAt'])
         && data.id == configId
         && data.isEnabled is bool
         && data.dailyParticipationLimitPerUser is int && data.dailyParticipationLimitPerUser >= 1 && data.dailyParticipationLimitPerUser <= 20
@@ -1066,9 +1194,8 @@ service cloud.firestore {
     }
 
     function isValidDailyShakeEntry(data, entryId) {
-      return data.keys().hasAll(['id', 'userId', 'shakeDate', 'attemptNumber', 'prizeId', 'prizeLabel', 'cashAmountCents', 'creditStatus', 'serverReceiptHash', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'customerEmail', 'shakeDate', 'attemptNumber', 'prizeId', 'prizeLabel', 'cashAmountCents', 'creditStatus', 'rewardTxId', 'serverReceiptHash', 'authorizedBy', 'authorizedAt', 'createdAt'])
-        && data.id == entryId
+      return data.keys().hasOnly(['id', 'userId', 'customerEmail', 'shakeDate', 'attemptNumber', 'prizeId', 'prizeLabel', 'cashAmountCents', 'creditStatus', 'rewardTxId', 'serverReceiptHash', 'authorizedBy', 'authorizedAt', 'createdAt'])
+        && data.id == entryId && ('createdAt' in data)
         && isValidId(data.userId)
         && isOptString(data, 'customerEmail', 254)
         && data.shakeDate is string && data.shakeDate.size() == 10 && data.shakeDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -1083,14 +1210,156 @@ service cloud.firestore {
         && isOptString(data, 'authorizedAt', 60);
     }
 
-    function isValidRewardTransaction(data, txId) {
-      return data.keys().hasAll(['id', 'userId', 'source', 'sourceRefId', 'cashAmountCents', 'creditStatus', 'description', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'customerEmail', 'source', 'sourceRefId', 'cashAmountCents', 'creditStatus', 'description', 'prizeLabel', 'streakCount', 'adminNote', 'authorizedBy', 'ledgerTransactionId', 'createdAt', 'creditedAt'])
-        && data.id == txId
+    function isValidCustomerRewardsConfig(data, configId) {
+      return data.keys().hasOnly([
+          'id', 'isEnabled', 'rewardType', 'rewardFrequency', 'currency', 'timezone',
+          'regularRewardValue', 'bronzeRewardValue', 'silverRewardValue', 'goldRewardValue',
+          'regularLabel', 'bronzeLabel', 'silverLabel', 'goldLabel',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.id == configId
+        && data.isEnabled is bool
+        && data.rewardType in ['fixed_cash', 'percentage_bonus', 'points_xp']
+        && data.rewardFrequency in ['daily', 'weekly', 'monthly', 'per_qualifying_event']
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 12
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64
+        && isNonNegInt(data.regularRewardValue) && data.regularRewardValue <= 10000000
+        && isNonNegInt(data.bronzeRewardValue) && data.bronzeRewardValue <= 10000000
+        && isNonNegInt(data.silverRewardValue) && data.silverRewardValue <= 10000000
+        && isNonNegInt(data.goldRewardValue) && data.goldRewardValue <= 10000000
+        && data.regularRewardValue < data.bronzeRewardValue
+        && data.bronzeRewardValue < data.silverRewardValue
+        && data.silverRewardValue < data.goldRewardValue
+        && data.regularLabel is string && data.regularLabel.size() >= 1 && data.regularLabel.size() <= 120
+        && data.bronzeLabel is string && data.bronzeLabel.size() >= 1 && data.bronzeLabel.size() <= 120
+        && data.silverLabel is string && data.silverLabel.size() >= 1 && data.silverLabel.size() <= 120
+        && data.goldLabel is string && data.goldLabel.size() >= 1 && data.goldLabel.size() <= 120
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is string && data.updatedAt.size() <= 60;
+    }
+
+    function extractTierFromMembershipDoc(m) {
+      return m.status in ['suspended', 'expired', 'not_qualified']
+        ? 'REGULAR'
+        : (
+            m.get('isManualOverride', false) == true && m.get('manualOverrideTier', '') in ['BRONZE', 'SILVER', 'GOLD']
+              ? m.manualOverrideTier
+              : (
+                  m.status in ['active', 'grace_period', 'manual_override'] && m.currentTier in ['BRONZE', 'SILVER', 'GOLD']
+                    ? m.currentTier
+                    : 'REGULAR'
+                )
+          );
+    }
+
+    function authoritativeCustomerRewardTier(uid) {
+      let membershipPath = /databases/$(database)/documents/trustPremiumMemberships/$(uid);
+      return !exists(membershipPath)
+        ? 'REGULAR'
+        : extractTierFromMembershipDoc(get(membershipPath).data);
+    }
+
+    function tierConfigMatchesClaim(data) {
+      let cfgPath = /databases/$(database)/documents/customerRewardsConfig/default;
+      let hasCfg = exists(cfgPath);
+      let cfg = hasCfg ? get(cfgPath).data : {
+        'isEnabled': true,
+        'rewardType': 'fixed_cash',
+        'rewardFrequency': 'daily',
+        'regularRewardValue': 100,
+        'bronzeRewardValue': 250,
+        'silverRewardValue': 500,
+        'goldRewardValue': 1000
+      };
+      let expectedValue = data.customerTier == 'GOLD'
+        ? cfg.goldRewardValue
+        : (data.customerTier == 'SILVER'
+            ? cfg.silverRewardValue
+            : (data.customerTier == 'BRONZE' ? cfg.bronzeRewardValue : cfg.regularRewardValue));
+      return cfg.isEnabled == true
+        && data.rewardType == cfg.rewardType
+        && data.rewardFrequency == cfg.rewardFrequency
+        && data.configuredValue == expectedValue
+        && (
+          (data.rewardType == 'fixed_cash' && data.cashAmountCents == expectedValue && data.xpAwarded == 0)
+          || (data.rewardType == 'points_xp' && data.xpAwarded == expectedValue && data.cashAmountCents == 0)
+          || (data.rewardType == 'percentage_bonus' && isNonNegInt(data.cashAmountCents) && data.cashAmountCents <= 10000000 && data.xpAwarded == 0)
+        );
+    }
+
+    function tierConfigMatchesRewardTx(data) {
+      let cfgPath = /databases/$(database)/documents/customerRewardsConfig/default;
+      let hasCfg = exists(cfgPath);
+      let cfg = hasCfg ? get(cfgPath).data : {
+        'isEnabled': true,
+        'rewardType': 'fixed_cash',
+        'rewardFrequency': 'daily',
+        'regularRewardValue': 100,
+        'bronzeRewardValue': 250,
+        'silverRewardValue': 500,
+        'goldRewardValue': 1000
+      };
+      let expectedValue = data.customerTier == 'GOLD'
+        ? cfg.goldRewardValue
+        : (data.customerTier == 'SILVER'
+            ? cfg.silverRewardValue
+            : (data.customerTier == 'BRONZE' ? cfg.bronzeRewardValue : cfg.regularRewardValue));
+      return cfg.isEnabled == true
+        && ('customerTier' in data) && data.customerTier == authoritativeCustomerRewardTier(request.auth.uid)
+        && ('rewardType' in data) && data.rewardType == cfg.rewardType
+        && ('rewardFrequency' in data) && data.rewardFrequency == cfg.rewardFrequency
+        && ('rewardValue' in data) && data.rewardValue == expectedValue
+        && (
+          (data.rewardType == 'fixed_cash' && data.cashAmountCents == expectedValue)
+          || (data.rewardType == 'points_xp' && data.cashAmountCents == 0)
+          || (data.rewardType == 'percentage_bonus' && isNonNegInt(data.cashAmountCents) && data.cashAmountCents <= 10000000)
+        );
+    }
+
+    function isValidTierRewardClaim(data, claimId) {
+      return data.keys().hasOnly([
+          'id', 'userId', 'customerEmail', 'customerTier', 'rewardType', 'rewardFrequency',
+          'configuredValue', 'cashAmountCents', 'xpAwarded', 'periodKey',
+          'transactionReference', 'rewardTxId', 'creditStatus', 'description',
+          'serverReceiptHash', 'authorizedBy', 'authorizedAt', 'createdAt'
+        ])
+        && data.id == claimId && ('createdAt' in data)
         && isValidId(data.userId)
         && isOptString(data, 'customerEmail', 254)
-        && data.source in ['daily_checkin', 'daily_shake', 'admin_reward_adjustment']
+        && data.customerTier in ['REGULAR', 'BRONZE', 'SILVER', 'GOLD']
+        && data.rewardType in ['fixed_cash', 'percentage_bonus', 'points_xp']
+        && data.rewardFrequency in ['daily', 'weekly', 'monthly', 'per_qualifying_event']
+        && isNonNegInt(data.configuredValue) && data.configuredValue <= 10000000
+        && isNonNegInt(data.cashAmountCents) && data.cashAmountCents <= 10000000
+        && isNonNegInt(data.xpAwarded) && data.xpAwarded <= 1000000
+        && data.periodKey is string && data.periodKey.size() >= 1 && data.periodKey.size() <= 64 && data.periodKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.transactionReference is string && data.transactionReference.size() >= 4 && data.transactionReference.size() <= 128
+        && isOptString(data, 'rewardTxId', 128)
+        && data.creditStatus in ['pending_authorization', 'credited', 'zero_reward', 'no_prize', 'declined']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+        && data.serverReceiptHash is string && data.serverReceiptHash.size() >= 16 && data.serverReceiptHash.size() <= 128
+        && isOptString(data, 'authorizedBy', 128)
+        && isOptString(data, 'authorizedAt', 60);
+    }
+
+    function isValidRewardTransaction(data, txId) {
+      return data.keys().hasOnly([
+          'id', 'userId', 'customerEmail', 'source', 'sourceRefId',
+          'customerTier', 'rewardType', 'rewardFrequency', 'rewardValue', 'periodKey', 'transactionReference',
+          'cashAmountCents', 'creditStatus', 'description', 'prizeLabel', 'streakCount',
+          'adminNote', 'authorizedBy', 'ledgerTransactionId', 'createdAt', 'creditedAt'
+        ])
+        && data.id == txId && ('createdAt' in data)
+        && isValidId(data.userId)
+        && isOptString(data, 'customerEmail', 254)
+        && data.source in ['daily_checkin', 'daily_shake', 'tier_reward', 'admin_reward_adjustment']
         && data.sourceRefId is string && data.sourceRefId.size() >= 1 && data.sourceRefId.size() <= 128
+        && (!('customerTier' in data) || data.customerTier in ['REGULAR', 'BRONZE', 'SILVER', 'GOLD'])
+        && (!('rewardType' in data) || data.rewardType in ['fixed_cash', 'percentage_bonus', 'points_xp'])
+        && (!('rewardFrequency' in data) || data.rewardFrequency in ['daily', 'weekly', 'monthly', 'per_qualifying_event'])
+        && isOptInt(data, 'rewardValue')
+        && isOptString(data, 'periodKey', 64)
+        && isOptString(data, 'transactionReference', 128)
         && isNonNegInt(data.cashAmountCents) && data.cashAmountCents <= 10000000
         && data.creditStatus in ['pending_authorization', 'credited', 'zero_reward', 'no_prize', 'declined']
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
@@ -1103,8 +1372,7 @@ service cloud.firestore {
     }
 
     function isValidTrustPremiumCampaign(data, campId) {
-      return data.keys().hasAll(['id', 'code', 'title', 'description', 'category', 'rewardType', 'rewardXp', 'isActive'])
-        && data.keys().hasOnly(['id', 'code', 'title', 'description', 'category', 'rewardType', 'rewardXp', 'isActive'])
+      return data.keys().hasOnly(['id', 'code', 'title', 'description', 'category', 'rewardType', 'rewardXp', 'isActive'])
         && data.id == campId
         && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -1441,9 +1709,9 @@ service cloud.firestore {
     }
 
     function isValidAiAssistant(data, assistantKey) {
-      return assistantKey == 'orbit_admin_copilot'
+      return assistantKey in ['orbit_ai', 'orbit_intelligence', 'orbit_admin_copilot']
         && data.keys().hasAll(['key', 'displayName', 'audience', 'status', 'killSwitch', 'activeVersionId', 'publishedPrompt', 'publishedKnowledge', 'modelAlias', 'temperature', 'maxOutputTokens', 'dailyUserLimit', 'requireDisclaimer', 'disclaimerText', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['key', 'displayName', 'audience', 'status', 'killSwitch', 'activeVersionId', 'draftVersionId', 'publishedPrompt', 'publishedKnowledge', 'publishedEducation', 'allowedTools', 'disallowedActions', 'modelAlias', 'temperature', 'maxOutputTokens', 'dailyUserLimit', 'requireDisclaimer', 'disclaimerText', 'approvedBy', 'approvedAt', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'displayName', 'audience', 'status', 'killSwitch', 'activeVersionId', 'draftVersionId', 'publishedPrompt', 'publishedKnowledge', 'publishedEducation', 'allowedRoles', 'allowedTools', 'disallowedActions', 'modelAlias', 'temperature', 'maxOutputTokens', 'dailyUserLimit', 'requireDisclaimer', 'disclaimerText', 'approvedBy', 'approvedAt', 'updatedBy', 'updatedAt'])
         && data.key == assistantKey
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.audience is string && data.audience.size() >= 1 && data.audience.size() <= 80
@@ -1454,6 +1722,9 @@ service cloud.firestore {
         && data.publishedPrompt is string && data.publishedPrompt.size() <= 15000
         && data.publishedKnowledge is string && data.publishedKnowledge.size() <= 25000
         && isOptString(data, 'publishedEducation', 25000)
+        && (!('allowedRoles' in data) || (data.allowedRoles is list && data.allowedRoles.size() <= 6 && data.allowedRoles.hasOnly(['public', 'customer', 'admin', 'super_admin'])))
+        && (!('allowedTools' in data) || (data.allowedTools is list && data.allowedTools.size() <= 30 && (data.allowedTools.size() == 0 || data.allowedTools[0] is string)))
+        && (!('disallowedActions' in data) || (data.disallowedActions is list && data.disallowedActions.size() <= 30 && (data.disallowedActions.size() == 0 || data.disallowedActions[0] is string)))
         && data.modelAlias is string && data.modelAlias.size() >= 1 && data.modelAlias.size() <= 80
         && (data.temperature is int || data.temperature is float)
         && data.maxOutputTokens is int && data.maxOutputTokens >= 64 && data.maxOutputTokens <= 8192
@@ -1466,14 +1737,17 @@ service cloud.firestore {
 
     function isValidAiAssistantVersion(data, versionId) {
       return data.keys().hasAll(['versionId', 'assistantKey', 'versionNumber', 'stage', 'systemPrompt', 'knowledgeContent', 'modelAlias', 'temperature', 'maxOutputTokens', 'authorUid', 'changeNote', 'createdAt'])
-        && data.keys().hasOnly(['versionId', 'assistantKey', 'versionNumber', 'stage', 'systemPrompt', 'knowledgeContent', 'educationContent', 'allowedTools', 'disallowedActions', 'modelAlias', 'temperature', 'maxOutputTokens', 'authorUid', 'approvedBy', 'changeNote', 'sandboxTestSummary', 'createdAt'])
+        && data.keys().hasOnly(['versionId', 'assistantKey', 'versionNumber', 'stage', 'systemPrompt', 'knowledgeContent', 'educationContent', 'allowedRoles', 'allowedTools', 'disallowedActions', 'modelAlias', 'temperature', 'maxOutputTokens', 'authorUid', 'approvedBy', 'changeNote', 'sandboxTestSummary', 'createdAt'])
         && data.versionId == versionId
-        && data.assistantKey == 'orbit_admin_copilot'
+        && data.assistantKey in ['orbit_ai', 'orbit_intelligence', 'orbit_admin_copilot']
         && isPosInt(data.versionNumber)
         && data.stage in ['draft', 'published', 'archived']
         && data.systemPrompt is string && data.systemPrompt.size() <= 15000
         && data.knowledgeContent is string && data.knowledgeContent.size() <= 25000
         && isOptString(data, 'educationContent', 25000)
+        && (!('allowedRoles' in data) || (data.allowedRoles is list && data.allowedRoles.size() <= 6 && data.allowedRoles.hasOnly(['public', 'customer', 'admin', 'super_admin'])))
+        && (!('allowedTools' in data) || (data.allowedTools is list && data.allowedTools.size() <= 30 && (data.allowedTools.size() == 0 || data.allowedTools[0] is string)))
+        && (!('disallowedActions' in data) || (data.disallowedActions is list && data.disallowedActions.size() <= 30 && (data.disallowedActions.size() == 0 || data.disallowedActions[0] is string)))
         && data.modelAlias is string && data.modelAlias.size() <= 80
         && (data.temperature is int || data.temperature is float)
         && data.maxOutputTokens is int && data.maxOutputTokens >= 64 && data.maxOutputTokens <= 8192
@@ -1565,8 +1839,8 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'defaultLanguage', 'enabledLanguages', 'autoTranslatePlatform', 'autoTranslateSupport', 'autoTranslateEmails', 'autoTranslateNotifications', 'updatedAt'])
         && data.keys().hasOnly(['id', 'defaultLanguage', 'enabledLanguages', 'autoTranslatePlatform', 'autoTranslateSupport', 'autoTranslateEmails', 'autoTranslateNotifications', 'updatedBy', 'updatedAt'])
         && data.id == settingsId
-        && data.defaultLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig']
-        && data.enabledLanguages is list && data.enabledLanguages.size() >= 1 && data.enabledLanguages.size() <= 11
+        && isSupportedLanguageCode(data.defaultLanguage)
+        && data.enabledLanguages is list && data.enabledLanguages.size() >= 1 && data.enabledLanguages.size() <= 27
         && data.autoTranslatePlatform is bool
         && data.autoTranslateSupport is bool
         && data.autoTranslateEmails is bool
@@ -1583,7 +1857,7 @@ service cloud.firestore {
         && isOptString(data, 'recipientEmail', 254)
         && isOptString(data, 'referenceId', 128)
         && data.sourceLanguage is string && data.sourceLanguage.size() >= 2 && data.sourceLanguage.size() <= 16
-        && data.targetLanguage in ['en', 'fr', 'es', 'pt', 'de', 'ar', 'zh-CN', 'hi', 'yo', 'ha', 'ig']
+        && isSupportedLanguageCode(data.targetLanguage)
         && isOptString(data, 'originalSubject', 240)
         && isOptString(data, 'translatedSubject', 240)
         && data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 3500
@@ -1910,16 +2184,21 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && ((isSignedIn() && (existing().isBroadcast == true || existing().userId == request.auth.uid)) || isAdmin());
       allow list: if (isSignedIn() && (existing().isBroadcast == true || existing().userId == request.auth.uid)) || isAdmin();
-      allow create: if isValidId(notificationId) && isAdmin() && isSuperAdmin() && isValidNotification(incoming(), notificationId);
-      allow update: if isValidId(notificationId) && isValidNotification(incoming(), notificationId) && (
-        (isAdmin() && isSuperAdmin()) || (
+      allow create: if isValidId(notificationId) && isValidNotification(incoming(), notificationId) && (
+        (isAdmin() && isSuperAdmin())
+        || isCustomerSelfEmittableNotification(incoming(), notificationId)
+      );
+      allow update: if isValidId(notificationId) && (
+        (isAdmin() && isSuperAdmin() && isValidNotification(incoming(), notificationId))
+        || (
           isSignedIn()
           && existing().userId == request.auth.uid
           && incoming().isRead == true
-          && incoming().diff(existing()).affectedKeys().hasOnly(['isRead'])
+          && isOptString(incoming(), 'readAt', 60)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'readAt'])
         )
       );
-      allow delete: if isValidId(notificationId) && isAdmin() && isSuperAdmin();
+      allow delete: if isValidId(notificationId) && isAdmin() && isSuperAdmin() && existing().isBroadcast == true;
     }
 
     match /supportTickets/{ticketId} {
@@ -2220,6 +2499,37 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /customerRewardsConfig/{configId} {
+      allow get: if isValidId(configId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(configId) && isAdmin() && isSuperAdmin() && isValidCustomerRewardsConfig(incoming(), configId);
+      allow delete: if false;
+    }
+
+    match /tierRewardClaims/{claimId} {
+      allow get: if isValidId(claimId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().userId == request.auth.uid) || isAdmin();
+      allow create: if isValidId(claimId) && isVerifiedUser() && isValidTierRewardClaim(incoming(), claimId) && (
+        (isAdmin() && isSuperAdmin()) || (
+          isNotSuspended()
+          && incoming().userId == request.auth.uid
+          && claimId == request.auth.uid + '_' + incoming().rewardFrequency + '_' + incoming().periodKey
+          && incoming().customerTier == authoritativeCustomerRewardTier(request.auth.uid)
+          && tierConfigMatchesClaim(incoming())
+          && incoming().creditStatus in ['pending_authorization', 'zero_reward']
+          && !('authorizedBy' in incoming())
+          && !('authorizedAt' in incoming())
+          && incoming().createdAt == request.time
+        )
+      );
+      allow update: if isValidId(claimId) && isAdmin() && isSuperAdmin() && isValidTierRewardClaim(incoming(), claimId)
+        && incoming().userId == existing().userId
+        && incoming().customerTier == existing().customerTier
+        && incoming().periodKey == existing().periodKey
+        && incoming().cashAmountCents == existing().cashAmountCents;
+      allow delete: if false;
+    }
+
     match /rewardTransactions/{txId} {
       allow get: if isValidId(txId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
       allow list: if (isSignedIn() && existing().userId == request.auth.uid) || isAdmin();
@@ -2227,7 +2537,8 @@ service cloud.firestore {
         (isAdmin() && isSuperAdmin()) || (
           isNotSuspended()
           && incoming().userId == request.auth.uid
-          && incoming().source in ['daily_checkin', 'daily_shake']
+          && incoming().source in ['daily_checkin', 'daily_shake', 'tier_reward']
+          && (incoming().source != 'tier_reward' || tierConfigMatchesRewardTx(incoming()))
           && incoming().creditStatus in ['pending_authorization', 'zero_reward', 'no_prize']
           && !('authorizedBy' in incoming())
           && !('creditedAt' in incoming())
@@ -2557,6 +2868,37 @@ service cloud.firestore {
       allow get, list: if isAdmin();
       allow create: if isValidId(logId) && isAdmin() && isValidTranslationLog(incoming(), logId);
       allow update, delete: if false;
+    }
+
+    // ==================== CENTRALIZED NOTIFICATION GOVERNANCE & DELIVERY LOGS ====================
+
+    match /notificationTemplates/{templateId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(templateId) && isSuperAdmin() && isValidNotificationTemplate(incoming(), templateId);
+      allow delete: if false;
+    }
+
+    match /notificationSettings/{settingsId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(settingsId) && isSuperAdmin() && isValidNotificationSettings(incoming(), settingsId);
+      allow delete: if false;
+    }
+
+    match /notificationPreferences/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isOwner(userId) && isValidNotificationPreference(incoming(), userId);
+      allow delete: if false;
+    }
+
+    match /notificationDeliveryLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isValidNotificationDeliveryLog(incoming(), logId) && (
+        isSuperAdmin()
+        || (isSignedIn() && incoming().userId == request.auth.uid && incoming().createdAt == request.time)
+      );
+      allow update: if isValidId(logId) && isSuperAdmin() && isValidNotificationDeliveryLog(incoming(), logId);
+      allow delete: if false;
     }
 
     // Boot connectivity check document
