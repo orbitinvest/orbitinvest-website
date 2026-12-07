@@ -1,12 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  CheckCircle2,
   ShieldCheck,
   Mail,
   Phone,
   Clock,
-  MapPin,
   Menu,
   X,
   Lock,
@@ -23,8 +21,7 @@ import {
   SiteContentRecord,
   SiteFeatureRecord,
 } from '../types';
-import { formatCurrency } from '../lib/api';
-import { submitSupportTicketToFirestore } from '../lib/firestoreFinancials';
+import { formatCurrency, formatMarketPrice } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useCms } from '../lib/cmsContext';
 import { CmsAnnouncementBanner, CmsCustomSectionBlock } from './CmsBlocks';
@@ -39,6 +36,7 @@ import {
 } from './BrandMarks';
 import { OrderedCategoriesSection } from './OrderedCategoriesSection';
 import { IntelligenceHub, MajorInvestorsShowcase } from './IntelligenceHub';
+import { resolveInvestorKey } from '../lib/investorBrandRegistry';
 
 interface HomepageProps {
   settings: PlatformSettings;
@@ -73,6 +71,142 @@ const DEFAULT_ABOUT_BODIES = new Set([
   'ORBITINVEST is an independent investment intelligence and portfolio administration platform built to provide transparent research, clear distinction between publicly traded and privately held companies, and verified deposit accounting.',
 ]);
 
+type SnapshotQuoteLike = IntelligencePayload['teslaMarket']['quote'] | undefined | null;
+
+function formatSnapshotDateLabel(rawTimestamp?: string | null): string | null {
+  if (!rawTimestamp) return null;
+  const trimmed = rawTimestamp.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T12:00:00Z`);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+    }
+    return trimmed;
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return `${parsed.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'UTC',
+      hour12: false,
+    })} UTC`;
+  }
+  return trimmed;
+}
+
+function formatSignedDollarChange(value: number): string {
+  const absFormatted = formatCurrency(Math.abs(value));
+  return value >= 0 ? `+${absFormatted}` : `-${absFormatted}`;
+}
+
+function resolveSnapshotQuoteDisplay(
+  quote: SnapshotQuoteLike,
+  defaults?: { ipoPrice?: number; ipoDate?: string }
+) {
+  const ipoPrice =
+    quote && typeof quote.ipoPrice === 'number' && Number.isFinite(quote.ipoPrice) && quote.ipoPrice > 0
+      ? quote.ipoPrice
+      : defaults?.ipoPrice && defaults.ipoPrice > 0
+        ? defaults.ipoPrice
+        : null;
+  const ipoDateLabel = formatSnapshotDateLabel(quote?.ipoDate || defaults?.ipoDate || null);
+
+  if (!quote) {
+    return {
+      hasPrice: false,
+      price: null as number | null,
+      change: null as number | null,
+      percentChange: null as number | null,
+      priceLabel: 'Current Market Price',
+      statusLabel: '',
+      updatedLabel: null as string | null,
+      isLive: false,
+      ipoPrice,
+      ipoDateLabel,
+    };
+  }
+
+  const rawPrice =
+    typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+      ? quote.price
+      : null;
+  const rawPrevClose =
+    typeof quote.previousClose === 'number' && Number.isFinite(quote.previousClose) && quote.previousClose > 0
+      ? quote.previousClose
+      : null;
+
+  const effectivePrice = rawPrice ?? rawPrevClose;
+  if (effectivePrice === null) {
+    return {
+      hasPrice: false,
+      price: null as number | null,
+      change: null as number | null,
+      percentChange: null as number | null,
+      priceLabel: 'Current Market Price',
+      statusLabel: '',
+      updatedLabel: null as string | null,
+      isLive: false,
+      ipoPrice,
+      ipoDateLabel,
+    };
+  }
+
+  const usingPrevCloseFallback = rawPrice === null && rawPrevClose !== null;
+  const change = usingPrevCloseFallback
+    ? null
+    : typeof quote.change === 'number' && Number.isFinite(quote.change)
+      ? quote.change
+      : rawPrevClose !== null
+        ? Number((effectivePrice - rawPrevClose).toFixed(2))
+        : null;
+
+  const percentChange = usingPrevCloseFallback
+    ? null
+    : typeof quote.percentChange === 'number' && Number.isFinite(quote.percentChange)
+      ? quote.percentChange
+      : change !== null && rawPrevClose !== null
+        ? Number(((change / rawPrevClose) * 100).toFixed(2))
+        : null;
+
+  const isLive = Boolean(
+    quote.isMarketOpen && quote.dataMode === 'live' && !quote.isStale && !usingPrevCloseFallback
+  );
+  const priceLabel = isLive ? 'Current Market Price' : 'Current Market Price · Close';
+  const statusLabel = isLive
+    ? 'Live'
+    : quote.dataMode === 'reference_post_ipo'
+      ? 'Delayed Reference'
+      : 'Prev Close · Delayed';
+
+  const timestampSource = isLive
+    ? quote.fetchedAt || quote.providerTimestamp
+    : quote.providerTimestamp || quote.fetchedAt;
+  const updatedLabel = formatSnapshotDateLabel(timestampSource);
+
+  return {
+    hasPrice: true,
+    price: effectivePrice,
+    change,
+    percentChange,
+    priceLabel,
+    statusLabel,
+    updatedLabel,
+    isLive,
+    ipoPrice,
+    ipoDateLabel,
+  };
+}
+
 export function Homepage({
   settings,
   plans,
@@ -88,16 +222,6 @@ export function Homepage({
   const { language, setLanguage, t } = useI18n();
   const cms = useCms();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  // Contact form state
-  const [contactName, setContactName] = useState('');
-  const [contactEmail, setContactEmail] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
-  const [contactSubject, setContactSubject] = useState('');
-  const [contactMessage, setContactMessage] = useState('');
-  const [contactSubmitting, setContactSubmitting] = useState(false);
-  const [contactError, setContactError] = useState('');
-  const [contactSuccess, setContactSuccess] = useState('');
 
   const visiblePlans = plans.filter(
     (p) =>
@@ -164,46 +288,29 @@ export function Homepage({
   const showTestOptionB = cms.isBlockVisible('feature.test_promo_option_b', false);
 
   const visitorSections = cms.getSections('visitor');
+  const hasDedicatedInvestorsSection = visitorSections.some(
+    (sec) => sec.kind === 'builtin' && sec.builtinKey === 'investors' && sec.visible
+  );
 
   const tslaQuote = intelligence?.teslaMarket?.quote;
   const spcxQuote = intelligence?.spacexMarket?.quote;
   const filingsCount = intelligence?.teslaSecFilings?.filings?.length || 0;
-  const investorCount = intelligence?.majorInvestors?.length || 0;
+  const investorCount = useMemo(() => {
+    const list = intelligence?.majorInvestors || [];
+    const keys = new Set<string>();
+    for (const inv of list) {
+      if (inv && inv.publication_status === 'published') {
+        keys.add(resolveInvestorKey(inv.investor_name));
+      }
+    }
+    return keys.size;
+  }, [intelligence?.majorInvestors]);
 
   const handleSelectInvest = (planCode: string, amount: number) => {
     if (isAuthenticatedCustomer) {
       onGoCustomerDashboard({ planCode, amount });
     } else {
       onOpenAuth('register', { planCode, amount });
-    }
-  };
-
-  const handleContactSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setContactError('');
-    setContactSuccess('');
-    setContactSubmitting(true);
-    try {
-      const { ticketId } = await submitSupportTicketToFirestore({
-        name: contactName,
-        email: contactEmail,
-        phone: contactPhone,
-        subject: contactSubject,
-        message: contactMessage,
-        customerLanguage: language,
-      });
-      setContactSuccess(
-        `Support ticket ${ticketId} has been logged directly with our investor desk.`
-      );
-      setContactName('');
-      setContactEmail('');
-      setContactPhone('');
-      setContactSubject('');
-      setContactMessage('');
-    } catch (err) {
-      setContactError(err instanceof Error ? err.message : 'Unable to send message.');
-    } finally {
-      setContactSubmitting(false);
     }
   };
 
@@ -366,98 +473,171 @@ export function Homepage({
                       </div>
                     )}
 
-                    {showMarketSnapshot && (
-                      <div className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-5 space-y-4">
-                        <div className="flex items-center justify-between gap-2 border-b border-[#1E3158] pb-3">
-                          <span className="text-xs font-bold text-white uppercase tracking-wider">
-                            {t('marketSnapshotTitle')}
-                          </span>
-                          <span className="font-mono text-[11px] text-amber-300">
-                            {visiblePlans.length || 10} {t('activeCategoriesCount')}
-                          </span>
-                        </div>
+                    {showMarketSnapshot && (() => {
+                      const tslaDisplay = resolveSnapshotQuoteDisplay(tslaQuote, {
+                        ipoPrice: 1.13,
+                        ipoDate: '2010-06-29',
+                      });
+                      const spcxDisplay = resolveSnapshotQuoteDisplay(spcxQuote, {
+                        ipoPrice: 135,
+                        ipoDate: '2026-06-12',
+                      });
+                      const isLoadingMarket = intelligence === null;
+                      return (
+                        <div
+                          data-testid="market-snapshot"
+                          className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-5 space-y-4"
+                        >
+                          <div className="flex items-center justify-between gap-2 border-b border-[#1E3158] pb-3">
+                            <span className="text-xs font-bold text-white uppercase tracking-wider">
+                              {t('marketSnapshotTitle')}
+                            </span>
+                            <span className="font-mono text-[11px] text-amber-300">
+                              {visiblePlans.length || 10} {t('activeCategoriesCount')}
+                            </span>
+                          </div>
 
-                        <div className={`grid grid-cols-1 ${showSnapTesla && showSnapSpacex ? 'sm:grid-cols-2' : ''} gap-3.5`}>
-                          {showSnapTesla && (
-                            <a
-                              href="#intelligence"
-                              className="p-3.5 rounded-lg border border-[#1E3158] bg-[#081125] hover:border-amber-400/50 transition-colors space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
-                                  <Building2 className="h-3.5 w-3.5" />
-                                  Tesla, Inc.
-                                </span>
-                                <span className="font-mono text-slate-400">
-                                  TSLA {tslaQuote?.isStale ? '· STALE' : ''}
-                                </span>
-                              </div>
-                              {tslaQuote?.configured && tslaQuote.price !== null ? (
-                                <p className="font-mono tabular-nums text-lg font-bold text-white">
-                                  {formatCurrency(tslaQuote.price)}
-                                  <span
-                                    className={`ms-2 text-xs ${
-                                      (tslaQuote.change || 0) >= 0 ? 'text-emerald-400' : 'text-red-400'
-                                    }`}
-                                  >
-                                    {(tslaQuote.change || 0) >= 0 ? '+' : ''}
-                                    {(tslaQuote.percentChange || 0).toFixed(2)}%
+                          <div className={`grid grid-cols-1 ${showSnapTesla && showSnapSpacex ? 'sm:grid-cols-2' : ''} gap-3.5`}>
+                            {showSnapTesla && (
+                              <a
+                                href="#intelligence"
+                                data-testid="market-snapshot-tesla"
+                                className="p-3.5 rounded-lg border border-[#1E3158] bg-[#081125] hover:border-amber-400/50 transition-colors space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                                    <Building2 className="h-3.5 w-3.5 shrink-0" />
+                                    Tesla, Inc.
                                   </span>
-                                </p>
-                              ) : (
-                                <p className="text-xs font-semibold text-white">
-                                  {t('teslaPublicTicker')}
-                                </p>
-                              )}
-                              <p className="text-[11px] text-slate-400 flex items-center gap-1">
-                                <FileText className="h-3 w-3 text-amber-400 shrink-0" />
-                                <span>
-                                  {filingsCount} {t('filingsCachedLabel')}
-                                </span>
-                              </p>
-                            </a>
-                          )}
+                                  <span className="font-mono text-slate-300 whitespace-nowrap">
+                                    NASDAQ: TSLA
+                                  </span>
+                                </div>
+                                {tslaDisplay.hasPrice && tslaDisplay.price !== null ? (
+                                  <div className="space-y-1">
+                                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                      {tslaDisplay.priceLabel}
+                                    </p>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                      <span className="font-mono tabular-nums text-xl font-bold text-white">
+                                        {formatMarketPrice(tslaDisplay.price)}
+                                      </span>
+                                      {tslaDisplay.change !== null && tslaDisplay.percentChange !== null && (
+                                        <span
+                                          className={`font-mono tabular-nums text-xs font-semibold ${
+                                            tslaDisplay.change >= 0 ? 'text-emerald-400' : 'text-red-400'
+                                          }`}
+                                        >
+                                          {formatSignedDollarChange(tslaDisplay.change)} (
+                                          {tslaDisplay.percentChange >= 0 ? '+' : ''}
+                                          {tslaDisplay.percentChange.toFixed(2)}%)
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[10px] text-slate-400 flex items-center gap-1.5 font-mono">
+                                      <Clock className="h-3 w-3 text-slate-500 shrink-0" />
+                                      <span>
+                                        {tslaDisplay.statusLabel}
+                                        {tslaDisplay.updatedLabel ? ` · ${tslaDisplay.updatedLabel}` : ''}
+                                      </span>
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <p className="text-xs font-medium text-slate-300 py-1">
+                                    {isLoadingMarket
+                                      ? 'Loading verified NASDAQ: TSLA quote...'
+                                      : 'Verified market quote temporarily unavailable'}
+                                  </p>
+                                )}
+                                <div className="pt-1.5 border-t border-[#162647] space-y-1 text-[11px] text-slate-400">
+                                  {tslaDisplay.ipoPrice !== null && (
+                                    <p className="font-mono text-[10px] text-slate-400">
+                                      IPO Price:{' '}
+                                      <span className="text-slate-300 font-semibold">
+                                        {formatMarketPrice(tslaDisplay.ipoPrice)}
+                                      </span>
+                                      {tslaDisplay.ipoDateLabel ? ` (adj. · ${tslaDisplay.ipoDateLabel})` : ''}
+                                    </p>
+                                  )}
+                                  <p className="flex items-center gap-1">
+                                    <FileText className="h-3 w-3 text-amber-400 shrink-0" />
+                                    <span>
+                                      {filingsCount} {t('filingsCachedLabel')}
+                                    </span>
+                                  </p>
+                                </div>
+                              </a>
+                            )}
 
-                          {showSnapSpacex && (
-                            <a
-                              href="#intelligence"
-                              className="p-3.5 rounded-lg border border-[#1E3158] bg-[#081125] hover:border-amber-400/50 transition-colors space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
-                                  <Rocket className="h-3.5 w-3.5" />
-                                  SpaceX
-                                </span>
-                                <span className="font-mono text-amber-300/90">
-                                  NASDAQ: SPCX
-                                </span>
-                              </div>
-                              {spcxQuote?.price !== null && spcxQuote?.price !== undefined ? (
-                                <p className="font-mono tabular-nums text-lg font-bold text-white">
-                                  {formatCurrency(spcxQuote.price)}
-                                  <span
-                                    className={`ms-2 text-xs ${
-                                      (spcxQuote.change || 0) >= 0 ? 'text-emerald-400' : 'text-red-400'
-                                    }`}
-                                  >
-                                    {(spcxQuote.change || 0) >= 0 ? '+' : ''}
-                                    {(spcxQuote.percentChange || 0).toFixed(2)}%
+                            {showSnapSpacex && (
+                              <a
+                                href="#intelligence"
+                                data-testid="market-snapshot-spacex"
+                                className="p-3.5 rounded-lg border border-[#1E3158] bg-[#081125] hover:border-amber-400/50 transition-colors space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                                    <Rocket className="h-3.5 w-3.5 shrink-0" />
+                                    SpaceX
                                   </span>
-                                </p>
-                              ) : (
-                                <p className="font-mono tabular-nums text-lg font-bold text-white">
-                                  $141.09
-                                  <span className="ms-2 text-xs text-amber-300">IPO $135</span>
-                                </p>
-                              )}
-                              <p className="text-[11px] text-slate-400">
-                                IPO Jun 12, 2026 · {investorCount} {t('investorsDbTab')}
-                              </p>
-                            </a>
-                          )}
+                                  <span className="font-mono text-amber-300/90 whitespace-nowrap">
+                                    NASDAQ: SPCX
+                                  </span>
+                                </div>
+                                {spcxDisplay.hasPrice && spcxDisplay.price !== null ? (
+                                  <div className="space-y-1">
+                                    <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                      {spcxDisplay.priceLabel}
+                                    </p>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                      <span className="font-mono tabular-nums text-xl font-bold text-white">
+                                        {formatMarketPrice(spcxDisplay.price)}
+                                      </span>
+                                      {spcxDisplay.change !== null && spcxDisplay.percentChange !== null && (
+                                        <span
+                                          className={`font-mono tabular-nums text-xs font-semibold ${
+                                            spcxDisplay.change >= 0 ? 'text-emerald-400' : 'text-red-400'
+                                          }`}
+                                        >
+                                          {formatSignedDollarChange(spcxDisplay.change)} (
+                                          {spcxDisplay.percentChange >= 0 ? '+' : ''}
+                                          {spcxDisplay.percentChange.toFixed(2)}%)
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[10px] text-slate-400 flex items-center gap-1.5 font-mono">
+                                      <Clock className="h-3 w-3 text-slate-500 shrink-0" />
+                                      <span>
+                                        {spcxDisplay.statusLabel}
+                                        {spcxDisplay.updatedLabel ? ` · ${spcxDisplay.updatedLabel}` : ''}
+                                      </span>
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <p className="text-xs font-medium text-slate-300 py-1">
+                                    {isLoadingMarket
+                                      ? 'Loading verified NASDAQ: SPCX quote...'
+                                      : 'Verified NASDAQ: SPCX quote temporarily unavailable'}
+                                  </p>
+                                )}
+                                <div className="pt-1.5 border-t border-[#162647] space-y-1 text-[11px] text-slate-400">
+                                  <p className="font-mono text-[10px] text-slate-400">
+                                    IPO Price:{' '}
+                                    <span className="text-slate-300 font-semibold">
+                                      {formatMarketPrice(spcxDisplay.ipoPrice ?? 135)}
+                                    </span>{' '}
+                                    (Jun 12, 2026 · Nasdaq-100)
+                                  </p>
+                                  <p>
+                                    {investorCount} {t('investorsDbTab')}
+                                  </p>
+                                </div>
+                              </a>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -532,31 +712,34 @@ export function Homepage({
       }
 
       case 'opportunities': {
-        const rawOppEyebrow = resolveCopy('visitor.opportunities.eyebrow', 'Tesla Investment');
-        const rawOppTitle = resolveCopy(
-          'visitor.opportunities.title',
-          'Tesla, Inc. (NASDAQ: TSLA) Investment'
-        );
-        const rawOppSubtitle = resolveCopy(
-          'visitor.opportunities.subtitle',
-          'Direct participation in Tesla equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.'
-        );
+        const defaultOppEyebrow = 'Tesla & SpaceX Investments';
+        const defaultOppTitle = 'Tesla & SpaceX Equity Mandates';
+        const defaultOppSubtitle =
+          'Direct participation in publicly traded Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100) equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.';
+        const rawOppEyebrow = resolveCopy('visitor.opportunities.eyebrow', defaultOppEyebrow);
+        const rawOppTitle = resolveCopy('visitor.opportunities.title', defaultOppTitle);
+        const rawOppSubtitle = resolveCopy('visitor.opportunities.subtitle', defaultOppSubtitle);
         const oppEyebrow =
           rawOppEyebrow === t('yourInvestmentPlans') ||
           rawOppEyebrow === 'Investment Opportunities' ||
-          rawOppEyebrow === 'Investment Categories'
-            ? 'Tesla Investment'
+          rawOppEyebrow === 'Investment Categories' ||
+          rawOppEyebrow === 'Tesla Investment'
+            ? defaultOppEyebrow
             : rawOppEyebrow;
         const oppTitle =
           rawOppTitle === t('plansSectionTitle') ||
           rawOppTitle === 'Structured Portfolios Across Tesla, SpaceX & Eight Allocation Strategies' ||
-          rawOppTitle === 'Tesla, SpaceX, Combined Dual-Equity & Eight Investment Strategies'
-            ? 'Tesla, Inc. (NASDAQ: TSLA) Investment'
+          rawOppTitle === 'Tesla, SpaceX, Combined Dual-Equity & Eight Investment Strategies' ||
+          rawOppTitle === 'Tesla, Inc. (NASDAQ: TSLA) Investment'
+            ? defaultOppTitle
             : rawOppTitle;
         const oppSubtitle =
           rawOppSubtitle === t('plansSectionSubtitle') ||
-          rawOppSubtitle.includes('SpaceX private market access')
-            ? 'Direct participation in Tesla equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.'
+          rawOppSubtitle.includes('SpaceX private market access') ||
+          rawOppSubtitle.toLowerCase().includes('privately held') ||
+          rawOppSubtitle ===
+            'Direct participation in Tesla equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.'
+            ? defaultOppSubtitle
             : rawOppSubtitle;
         const hasOppHeader =
           oppEyebrow.trim().length > 0 || oppTitle.trim().length > 0 || oppSubtitle.trim().length > 0;
@@ -589,7 +772,7 @@ export function Homepage({
                 combinedPresets={intelligence?.combinedPresets}
                 strategyProfiles={intelligence?.strategyProfiles}
                 onSelectInvest={handleSelectInvest}
-                allowedCategories={['tesla']}
+                allowedCategories={['tesla', 'spacex']}
                 singlePlanPerCategory
               />
             </div>
@@ -605,6 +788,7 @@ export function Homepage({
               <CmsOptionalBanner slotKey="img_ai_intelligence_banner" />
               <IntelligenceHub
                 intelligence={intelligence}
+                hideInvestorsSection={hasDedicatedInvestorsSection}
                 plans={visiblePlans}
                 combinedPresets={intelligence?.combinedPresets}
                 onSelectInvest={handleSelectInvest}
@@ -613,38 +797,10 @@ export function Homepage({
           </section>
         );
 
-      case 'investors': {
-        const invEyebrow = resolveCopy('visitor.investors.eyebrow', t('investorsDbTab'));
-        const invTitle = resolveCopy(
-          'visitor.investors.title',
-          `${t('teslaInvestorsHeading').split('—')[0]} & SpaceX`
-        );
-        const invSubtitle = resolveCopy('visitor.investors.subtitle', t('teslaInvestorsSubheading'));
-        const hasInvHeader =
-          invEyebrow.trim().length > 0 || invTitle.trim().length > 0 || invSubtitle.trim().length > 0;
+      case 'investors':
         return (
           <section key="builtin_investors" id="investors" className="py-16 lg:py-20 bg-[#060D1F] border-b border-[#1A2B4F]">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-              {hasInvHeader && (
-                <div className="max-w-3xl">
-                  {invEyebrow.trim() && (
-                    <p data-cms-key="visitor.investors.eyebrow" className="text-xs font-semibold text-amber-400 tracking-wide mb-2">
-                      {invEyebrow}
-                    </p>
-                  )}
-                  {invTitle.trim() && (
-                    <h2 data-cms-key="visitor.investors.title" className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white [text-wrap:balance]">
-                      {invTitle}
-                    </h2>
-                  )}
-                  {invSubtitle.trim() && (
-                    <p data-cms-key="visitor.investors.subtitle" className="mt-3 text-slate-300 text-sm sm:text-base leading-relaxed">
-                      {invSubtitle}
-                    </p>
-                  )}
-                </div>
-              )}
-
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
               <MajorInvestorsShowcase
                 investors={intelligence?.majorInvestors || []}
                 ownershipHistory={intelligence?.investorOwnershipHistory}
@@ -655,7 +811,6 @@ export function Homepage({
             </div>
           </section>
         );
-      }
 
       case 'how_it_works': {
         const howEyebrow = resolveCopy('visitor.how_it_works.eyebrow', t('navHowItWorks'));
@@ -844,25 +999,23 @@ export function Homepage({
 
       case 'support': {
         const showContactDetails = cms.isBlockVisible('support.contact_details', true);
-        const showContactForm = cms.isBlockVisible('support.contact_form', true);
         const supEyebrow = resolveCopy('visitor.support.eyebrow', t('supportEyebrow'));
         const supTitle = resolveCopy('visitor.support.title', t('supportHeading'));
         const supNotice = resolveCopy('homepage.support.notice', t('supportDesc'));
-        const supSubmitCta = resolveCopy('visitor.support.submit_cta', t('submitInquiryBtn'));
         const hasLeftColumn =
           supEyebrow.trim().length > 0 ||
           supTitle.trim().length > 0 ||
           supNotice.trim().length > 0 ||
           showContactDetails;
 
-        if (!hasLeftColumn && !showContactForm) return null;
+        if (!hasLeftColumn) return null;
 
         return (
           <section key="builtin_support" id="support" className="py-16 lg:py-20 bg-[#060D1F] border-b border-[#1A2B4F]">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
                 {hasLeftColumn && (
-                  <div className={showContactForm ? 'lg:col-span-5' : 'lg:col-span-12'}>
+                  <div className="lg:col-span-12">
                     {supEyebrow.trim() && (
                       <p data-cms-key="visitor.support.eyebrow" className="text-xs font-semibold text-amber-400 tracking-wide mb-2">
                         {supEyebrow}
@@ -897,130 +1050,8 @@ export function Homepage({
                             </span>
                           </div>
                         </div>
-                        <div className="flex items-start gap-3">
-                          <Clock className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="block text-xs text-slate-400">{t('supportHoursLabel')}</span>
-                            <span className="font-medium text-white">{settings.support_hours}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-start gap-3">
-                          <MapPin className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="block text-xs text-slate-400">{t('hqLabel')}</span>
-                            <span className="font-medium text-white">{settings.office_address}</span>
-                          </div>
-                        </div>
                       </div>
                     )}
-                  </div>
-                )}
-
-                {showContactForm && (
-                  <div className={hasLeftColumn ? 'lg:col-span-7' : 'lg:col-span-12'}>
-                    <form
-                      onSubmit={handleContactSubmit}
-                      className="p-6 sm:p-8 rounded-xl border border-[#1E3158] bg-[#0B152C] space-y-4"
-                    >
-                      <h3 className="font-display text-xl font-bold text-white mb-1">
-                        {t('sendMessageHeading')}
-                      </h3>
-                      <p className="text-xs text-slate-400 mb-4">{t('sendMessageSub')}</p>
-
-                      {contactError && (
-                        <div className="p-3 rounded-lg bg-red-950/50 border border-red-500/40 text-xs text-red-200">
-                          {contactError}
-                        </div>
-                      )}
-                      {contactSuccess && (
-                        <div className="p-3 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200 flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                          <span>{contactSuccess}</span>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-300 mb-1">
-                            {t('fullNameLabel')}
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={contactName}
-                            onChange={(e) => setContactName(e.target.value)}
-                            placeholder="Jordan Mercer"
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-slate-300 mb-1">
-                            {t('emailAddressLabel')}
-                          </label>
-                          <input
-                            type="email"
-                            required
-                            value={contactEmail}
-                            onChange={(e) => setContactEmail(e.target.value)}
-                            placeholder="jordan@example.com"
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-medium text-slate-300 mb-1">
-                            {t('phoneOptionalLabel')}
-                          </label>
-                          <input
-                            type="tel"
-                            value={contactPhone}
-                            onChange={(e) => setContactPhone(e.target.value)}
-                            placeholder="+1 (555) 234-5678"
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-slate-300 mb-1">
-                            {t('subjectLabel')}
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={contactSubject}
-                            onChange={(e) => setContactSubject(e.target.value)}
-                            placeholder="Deposit or Research Inquiry"
-                            className="w-full px-3.5 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">
-                          {t('messageLabel')}
-                        </label>
-                        <textarea
-                          rows={4}
-                          required
-                          value={contactMessage}
-                          onChange={(e) => setContactMessage(e.target.value)}
-                          placeholder="..."
-                          className="w-full px-3.5 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                      </div>
-
-                      {supSubmitCta.trim() && (
-                        <button
-                          type="submit"
-                          data-cms-key="visitor.support.submit_cta"
-                          disabled={contactSubmitting}
-                          className="px-6 py-2.5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 disabled:opacity-60 text-[#060D1F] text-sm font-bold transition-colors cursor-pointer"
-                        >
-                          {contactSubmitting ? t('sendingMessageBtn') : supSubmitCta}
-                        </button>
-                      )}
-                    </form>
                   </div>
                 )}
               </div>
@@ -1046,10 +1077,10 @@ export function Homepage({
               <div className="flex items-center gap-3">
                 <OrbitInvestWordmark
                   slotKey="logo_footer"
-                  logoFilename={settings.logo_filename}
                   companyName={brandName}
                   subtitle={brandTagline}
                   showSubtitle={brandTagline.trim().length > 0}
+                  size="lg"
                 />
               </div>
 
@@ -1122,9 +1153,10 @@ export function Homepage({
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <a href="#top" data-cms-key="brand.company.name" className="whitespace-nowrap shrink-0">
             <OrbitInvestWordmark
-              logoFilename={settings.logo_filename}
+              slotKey="logo_main"
               companyName={brandName}
               showSubtitle={false}
+              size="md"
             />
           </a>
 
@@ -1201,6 +1233,19 @@ export function Homepage({
         {/* Mobile & Tablet Drawer */}
         {mobileNavOpen && (
           <div className="xl:hidden border-t border-[#1A2B4F] bg-[#071024] px-4 py-4 space-y-3">
+            <div className="pb-3 border-b border-[#1A2B4F] flex items-center justify-between">
+              <a
+                href="#top"
+                onClick={() => setMobileNavOpen(false)}
+                className="inline-flex items-center"
+              >
+                <OrbitInvestWordmark
+                  slotKey="logo_main"
+                  companyName={brandName}
+                  size="sm"
+                />
+              </a>
+            </div>
             {languageSwitcherEnabled && (
               <div className="pb-3 border-b border-[#1A2B4F] space-y-1.5">
                 <span className="text-[11px] font-medium text-slate-400 block">
@@ -1285,7 +1330,7 @@ export function Homepage({
                 Research Desk Preview
               </span>
               <span>
-                Quarterly Tesla (TSLA) &amp; SpaceX (SPCX) institutional allocation briefings are live inside the Market Intelligence Centre.
+                Quarterly Tesla (NASDAQ: TSLA) &amp; SpaceX (NASDAQ: SPCX) institutional allocation briefings are live inside the Market Intelligence Centre.
               </span>
             </div>
             <a
@@ -1309,7 +1354,7 @@ export function Homepage({
                 Aerospace Briefing
               </span>
               <span>
-                Compare direct SpaceX (NASDAQ: SPCX) allocations alongside eight systematic portfolio strategies.
+                Compare SpaceX (NASDAQ: SPCX) allocations alongside Tesla (NASDAQ: TSLA) and eight systematic portfolio strategies.
               </span>
             </div>
             <a

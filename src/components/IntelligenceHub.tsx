@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CombinedAllocationPresetRecord,
   IntelligencePayload,
@@ -6,34 +6,57 @@ import {
   InvestmentRecord,
   InvestorOwnershipHistoryRecord,
   MajorInvestorRecord,
+  MarketIntelligenceAdminConfig,
   StrategySubscriptionRecord,
 } from '../types';
 import { MarketIntelligenceCentre } from './MarketIntelligenceCentre';
 import { MajorInvestorsDirectory } from './MajorInvestorsDirectory';
 import { StrategyCode } from '../lib/strategyBacktest';
+import {
+  DEFAULT_MARKET_INTELLIGENCE_CONFIG,
+  subscribeMarketIntelligenceConfig,
+} from '../lib/marketIntelligenceConfig';
 
 export function MajorInvestorsShowcase({
-  investors,
+  investors = [],
   ownershipHistory = [],
   spacexListingStatus: _spacexListingStatus = 'public',
   embedded = false,
   teslaPriceUsd,
   spacexPriceUsd,
+  adminConfig: providedAdminConfig,
 }: {
-  investors: MajorInvestorRecord[];
+  investors?: MajorInvestorRecord[];
   ownershipHistory?: InvestorOwnershipHistoryRecord[];
   spacexListingStatus?: 'public' | 'private';
   embedded?: boolean;
   teslaPriceUsd?: number | null;
   spacexPriceUsd?: number | null;
+  adminConfig?: MarketIntelligenceAdminConfig;
 }) {
+  const [liveAdminConfig, setLiveAdminConfig] = useState<MarketIntelligenceAdminConfig>(
+    providedAdminConfig || DEFAULT_MARKET_INTELLIGENCE_CONFIG
+  );
+
+  useEffect(() => {
+    if (providedAdminConfig) {
+      setLiveAdminConfig(providedAdminConfig);
+      return;
+    }
+    const unsub = subscribeMarketIntelligenceConfig((cfg) => {
+      setLiveAdminConfig(cfg);
+    });
+    return () => unsub();
+  }, [providedAdminConfig]);
+
   return (
     <MajorInvestorsDirectory
-      investors={investors}
-      ownershipHistory={ownershipHistory}
+      investors={Array.isArray(investors) ? investors : []}
+      ownershipHistory={Array.isArray(ownershipHistory) ? ownershipHistory : []}
       embedded={embedded}
       teslaPriceUsd={teslaPriceUsd}
       spacexPriceUsd={spacexPriceUsd}
+      adminConfig={providedAdminConfig || liveAdminConfig}
     />
   );
 }
@@ -41,6 +64,7 @@ export function MajorInvestorsShowcase({
 export function IntelligenceHub({
   intelligence,
   compact = false,
+  hideInvestorsSection = false,
   plans = [],
   combinedPresets = [],
   customerSubscriptions = [],
@@ -50,6 +74,7 @@ export function IntelligenceHub({
 }: {
   intelligence: IntelligencePayload | null;
   compact?: boolean;
+  hideInvestorsSection?: boolean;
   plans?: InvestmentPlan[];
   combinedPresets?: CombinedAllocationPresetRecord[];
   customerSubscriptions?: StrategySubscriptionRecord[];
@@ -61,6 +86,7 @@ export function IntelligenceHub({
     <MarketIntelligenceCentre
       intelligence={intelligence}
       compact={compact}
+      hideInvestorsSection={hideInvestorsSection}
       plans={plans}
       combinedPresets={combinedPresets}
       customerSubscriptions={customerSubscriptions}

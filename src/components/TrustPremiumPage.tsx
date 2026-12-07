@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import {
+  Award,
   CheckCircle2,
   Coins,
   CreditCard,
   Lock,
   Send,
   ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
-import { TrustTier } from '../types';
+import { CustomerRewardTier, TrustTier } from '../types';
 import { formatCurrency, formatDateTime } from '../lib/api';
 import { useCms } from '../lib/cmsContext';
 import {
   ExtendedTrustPremiumOverview,
+  claimCustomerTierReward,
   submitMembershipQualificationPayment,
 } from '../lib/firestoreTrustPremium';
+import {
+  formatRewardFrequencyLabel,
+  formatRewardTypeLabel,
+  formatTierRewardValue,
+} from '../lib/tierRewards';
 import {
   TrustTierEmblem,
   formatTrustStatusLabel,
@@ -54,6 +62,7 @@ export function TrustPremiumPage({
     benefits,
     orbitXp,
     dailyCheckIn,
+    tierRewards,
     membershipPayments,
     rewardTransactions,
   } = overview;
@@ -62,7 +71,7 @@ export function TrustPremiumPage({
   const fullProgramName = cms.getText('brand.trust_premium.full_name', 'ORBITINVEST TRUST PREMIUM');
   const heroSubtitle = cms.getText(
     'customer.trust.hero_subtitle',
-    'Unlock Bronze, Silver, and Gold memberships by completing the specified membership qualification payment. Daily Check-In operates separately as an independent cash reward feature.'
+    'Unlock Bronze, Silver, and Gold memberships by completing the specified membership qualification payment. Your automated tier reward scales automatically with your customer tier.'
   );
 
   const accent = getTierAccentClasses(membership.current_tier);
@@ -74,12 +83,49 @@ export function TrustPremiumPage({
   const [payNote, setPayNote] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
+  // Tier Reward Claim State
+  const [claimingTierReward, setClaimingTierReward] = useState(false);
+  const [qualifyingEventRef, setQualifyingEventRef] = useState('');
+
   const [actionMsg, setActionMsg] = useState('');
   const [actionErr, setActionErr] = useState('');
 
   const clearFeedback = () => {
     setActionMsg('');
     setActionErr('');
+  };
+
+  const handleClaimTierReward = async () => {
+    clearFeedback();
+    if (accountStatus === 'suspended') {
+      setActionErr('Your account is currently suspended and cannot claim rewards.');
+      return;
+    }
+    setClaimingTierReward(true);
+    try {
+      const result = await claimCustomerTierReward({
+        qualifyingEventRef:
+          tierRewards.config.rewardFrequency === 'per_qualifying_event'
+            ? qualifyingEventRef.trim()
+            : undefined,
+      });
+      const formattedValue = formatTierRewardValue(
+        result.configuredValue,
+        result.rewardType,
+        tierRewards.config.currency
+      );
+      setActionMsg(
+        `${result.customerTier} Tier Reward (${formattedValue}) recorded for period ${result.periodKey} · Ref: ${result.transactionReference}. Pending Super Admin credit authorization.`
+      );
+      setQualifyingEventRef('');
+      await onRefresh();
+    } catch (err) {
+      setActionErr(
+        err instanceof Error ? err.message : 'Unable to claim your tier customer reward.'
+      );
+    } finally {
+      setClaimingTierReward(false);
+    }
   };
 
   const getTierPriceUsd = (tier: 'BRONZE' | 'SILVER' | 'GOLD') =>
@@ -525,6 +571,155 @@ export function TrustPremiumPage({
       </section>
 
       {/* ========================================================================
+          AUTOMATED TIER-BASED CUSTOMER REWARDS (Regular < Bronze < Silver < Gold)
+         ======================================================================== */}
+      {tierRewards && (
+        <section className="rounded-xl border border-amber-400/35 bg-[#0B152C] p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#1E3158] pb-4">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-widest text-amber-400 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" />
+                Automated Tier-Based Customer Rewards
+              </div>
+              <h3 className="font-display text-lg font-bold text-white mt-0.5 flex items-center gap-2">
+                <Award className="h-5 w-5 text-amber-400" />
+                Your Active Reward Tier: {tierRewards.effectiveTier}
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                {formatRewardTypeLabel(tierRewards.config.rewardType)} ·{' '}
+                {formatRewardFrequencyLabel(tierRewards.config.rewardFrequency)} · Period{' '}
+                <span className="font-mono text-slate-200">{tierRewards.currentPeriodKey}</span>. Upgrading your membership tier automatically unlocks higher tier rewards.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {tierRewards.config.rewardFrequency === 'per_qualifying_event' && (
+                <input
+                  type="text"
+                  value={qualifyingEventRef}
+                  onChange={(e) => setQualifyingEventRef(e.target.value)}
+                  placeholder="Qualifying event code"
+                  className="rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 text-xs text-white"
+                />
+              )}
+              <button
+                type="button"
+                disabled={
+                  claimingTierReward ||
+                  !tierRewards.config.isEnabled ||
+                  tierRewards.alreadyClaimedCurrentPeriod ||
+                  accountStatus === 'suspended'
+                }
+                onClick={() => void handleClaimTierReward()}
+                className="min-h-[44px] rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-[#060D1F] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Coins className="h-4 w-4" />
+                {!tierRewards.config.isEnabled
+                  ? 'Tier Rewards Paused'
+                  : tierRewards.alreadyClaimedCurrentPeriod
+                  ? `Claimed for ${tierRewards.currentPeriodKey}`
+                  : claimingTierReward
+                  ? 'Verifying & Recording...'
+                  : `Claim ${tierRewards.effectiveTier} Reward (${formatTierRewardValue(
+                      tierRewards.applicableValue,
+                      tierRewards.config.rewardType,
+                      tierRewards.config.currency
+                    )})`}
+              </button>
+            </div>
+          </div>
+
+          {/* 4-Tier Hierarchy Comparison Strip (Regular < Bronze < Silver < Gold) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {(
+              [
+                {
+                  tier: 'REGULAR' as CustomerRewardTier,
+                  label: tierRewards.config.regularLabel,
+                  value: tierRewards.config.regularRewardValue,
+                  accentText: 'text-slate-200',
+                  borderActive: 'border-slate-300/70 bg-slate-500/15',
+                },
+                {
+                  tier: 'BRONZE' as CustomerRewardTier,
+                  label: tierRewards.config.bronzeLabel,
+                  value: tierRewards.config.bronzeRewardValue,
+                  accentText: 'text-orange-300',
+                  borderActive: 'border-orange-400/70 bg-orange-500/15',
+                },
+                {
+                  tier: 'SILVER' as CustomerRewardTier,
+                  label: tierRewards.config.silverLabel,
+                  value: tierRewards.config.silverRewardValue,
+                  accentText: 'text-sky-300',
+                  borderActive: 'border-sky-400/70 bg-sky-500/15',
+                },
+                {
+                  tier: 'GOLD' as CustomerRewardTier,
+                  label: tierRewards.config.goldLabel,
+                  value: tierRewards.config.goldRewardValue,
+                  accentText: 'text-amber-300',
+                  borderActive: 'border-amber-400/80 bg-amber-500/15',
+                },
+              ] as const
+            ).map((item) => {
+              const isMine = tierRewards.effectiveTier === item.tier;
+              return (
+                <div
+                  key={item.tier}
+                  className={`rounded-xl border p-3.5 transition ${
+                    isMine ? item.borderActive : 'border-[#1E3158] bg-[#060D1F]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[11px] font-bold uppercase tracking-wider ${item.accentText}`}>
+                      {item.tier}
+                    </span>
+                    {isMine && (
+                      <span className="text-[10px] font-bold uppercase text-emerald-300">
+                        Your Tier
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-mono tabular-nums text-lg font-bold text-white mt-1">
+                    {formatTierRewardValue(
+                      item.value,
+                      tierRewards.config.rewardType,
+                      tierRewards.config.currency
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                    {item.label} · {formatRewardFrequencyLabel(tierRewards.config.rewardFrequency)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 text-xs">
+            <div className="rounded-lg border border-[#1E3158] bg-[#060D1F] p-3">
+              <div className="text-[11px] text-slate-400">Tier Rewards Credited</div>
+              <div className="font-mono font-bold text-emerald-300 mt-0.5">
+                {formatCurrency(tierRewards.creditedCashCents / 100)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#1E3158] bg-[#060D1F] p-3">
+              <div className="text-[11px] text-slate-400">Pending Admin Credit</div>
+              <div className="font-mono font-bold text-amber-300 mt-0.5">
+                {formatCurrency(tierRewards.pendingCashCents / 100)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#1E3158] bg-[#060D1F] p-3">
+              <div className="text-[11px] text-slate-400">Tier Claims Recorded</div>
+              <div className="font-mono font-bold text-white mt-0.5">
+                {tierRewards.claimHistory.length}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ========================================================================
           SYSTEM 2: INDEPENDENT DAILY CHECK-IN CASH BENEFITS
          ======================================================================== */}
       <DailyCheckInWidget
@@ -537,17 +732,17 @@ export function TrustPremiumPage({
       />
 
       {/* ========================================================================
-          CUSTOMER CASH REWARD TRANSACTION HISTORY (DAILY CHECK-IN)
+          CUSTOMER REWARD TRANSACTION HISTORY (TIER REWARDS & DAILY CHECK-IN)
          ======================================================================== */}
       <section className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E3158] pb-3">
           <div>
             <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
               <Coins className="h-4 w-4 text-amber-400" />
-              Cash Reward Transaction History
+              Reward Transaction History
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Complete record of your Daily Check-In cash benefits. Cash credits are authorized by the Super Admin.
+              Immutable ledger of your Tier Customer Rewards and Daily Check-In benefits with tier, reward amount, date, and transaction reference.
             </p>
           </div>
           <span className="font-mono text-xs text-emerald-300 font-semibold">
@@ -557,33 +752,51 @@ export function TrustPremiumPage({
 
         {rewardTransactions.length === 0 ? (
           <p className="text-xs text-slate-400 py-6 text-center">
-            No Daily Check-In reward records yet.
+            No reward records yet. Claim your tier reward or complete a daily check-in above.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-start">
               <thead className="text-[11px] uppercase text-slate-400 border-b border-[#1E3158]">
                 <tr>
-                  <th className="py-2 text-start">Feature</th>
-                  <th className="py-2 text-start">Description</th>
-                  <th className="py-2 text-end">Cash Reward</th>
+                  <th className="py-2 text-start">Source / Tier</th>
+                  <th className="py-2 text-start">Reference &amp; Description</th>
+                  <th className="py-2 text-end">Reward Amount</th>
                   <th className="py-2 text-end">Credit Status</th>
-                  <th className="py-2 text-end">Timestamp</th>
+                  <th className="py-2 text-end">Date</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#162647]">
                 {rewardTransactions.slice(0, 30).map((rt) => (
                   <tr key={rt.id}>
-                    <td className="py-2.5 font-mono text-[11px] text-amber-300">
-                      {rt.source === 'daily_checkin'
-                        ? 'DAILY CHECK-IN'
-                        : rt.source === 'daily_shake'
-                        ? 'DAILY SHAKE'
-                        : 'ADMIN REWARD'}
+                    <td className="py-2.5">
+                      <div className="font-mono text-[11px] text-amber-300">
+                        {rt.source === 'tier_reward'
+                          ? 'TIER REWARD'
+                          : rt.source === 'daily_checkin'
+                          ? 'DAILY CHECK-IN'
+                          : rt.source === 'daily_shake'
+                          ? 'DAILY SHAKE'
+                          : 'ADMIN REWARD'}
+                      </div>
+                      {rt.customerTier && (
+                        <div className="text-[10px] font-bold text-sky-300">
+                          {rt.customerTier} TIER
+                        </div>
+                      )}
                     </td>
-                    <td className="py-2.5 text-slate-200">{rt.description}</td>
+                    <td className="py-2.5 text-slate-200">
+                      {rt.transactionReference && (
+                        <div className="font-mono text-[10px] text-slate-400">
+                          Ref: {rt.transactionReference}
+                        </div>
+                      )}
+                      <div>{rt.description}</div>
+                    </td>
                     <td className="py-2.5 font-mono tabular-nums text-end font-semibold text-emerald-300">
-                      {rt.cashAmountCents > 0
+                      {rt.rewardType === 'points_xp' && rt.cashAmountCents === 0
+                        ? `+${Number(rt.rewardValue || 0).toLocaleString()} XP`
+                        : rt.cashAmountCents > 0
                         ? `+${formatCurrency(rt.cashAmountCents / 100)}`
                         : '$0.00'}
                     </td>

@@ -3,6 +3,7 @@ import { Award, ArrowRight, ShieldCheck, Coins, AlertTriangle } from 'lucide-rea
 import { TrustPremiumOverviewPayload } from '../types';
 import { formatCurrency } from '../lib/api';
 import { useCms } from '../lib/cmsContext';
+import { formatRewardFrequencyLabel, formatTierRewardValue } from '../lib/tierRewards';
 import {
   TrustTierEmblem,
   formatTrustStatusLabel,
@@ -18,14 +19,14 @@ interface TrustPremiumCardProps {
 
 export function TrustPremiumCard({ overview, onExplore }: TrustPremiumCardProps) {
   const cms = useCms();
-  const { config, membership, feeDiscounts, benefits, dailyCheckIn } = overview;
+  const { config, membership, feeDiscounts, benefits, dailyCheckIn, tierRewards } = overview;
   const accent = getTierAccentClasses(membership.current_tier);
 
   const fullProgramName = cms.getText('brand.trust_premium.full_name', 'ORBITINVEST TRUST PREMIUM');
   const shortProgramName = cms.getText('brand.trust_premium.short_name', 'Trust Premium');
   const programTagline = cms.getText(
     'brand.trust_premium.tagline',
-    'Paid Membership Tiers · Independent Daily Cash Rewards'
+    'Paid Membership Tiers · Automated Tier Rewards & Daily Cash Benefits'
   );
   const cardCtaLabel = cms.getText('customer.trust.card_cta', `Manage ${shortProgramName}`);
 
@@ -33,14 +34,27 @@ export function TrustPremiumCard({ overview, onExplore }: TrustPremiumCardProps)
     (b) => b.tier === membership.current_tier && b.is_enabled === 1
   );
 
-  const totalRewardCashCents = dailyCheckIn?.totalCashEarnedCents || 0;
-  const pendingRewardCashCents = dailyCheckIn?.pendingCashCents || 0;
+  const totalRewardCashCents =
+    (dailyCheckIn?.totalCashEarnedCents || 0) + (tierRewards?.totalCashEarnedCents || 0);
+  const pendingRewardCashCents =
+    (dailyCheckIn?.pendingCashCents || 0) + (tierRewards?.pendingCashCents || 0);
 
   const tierPrices = [
     { tier: 'BRONZE' as const, price: config.bronzeThresholdUsd, enabled: config.bronzeEnabled },
     { tier: 'SILVER' as const, price: config.silverThresholdUsd, enabled: config.silverEnabled },
     { tier: 'GOLD' as const, price: config.goldThresholdUsd, enabled: config.goldEnabled },
   ];
+
+  const assignedRewardDisplay = tierRewards
+    ? formatTierRewardValue(
+        tierRewards.applicableValue,
+        tierRewards.config.rewardType,
+        tierRewards.config.currency
+      )
+    : null;
+  const assignedFrequencyDisplay = tierRewards
+    ? formatRewardFrequencyLabel(tierRewards.config.rewardFrequency)
+    : null;
 
   return (
     <section
@@ -130,7 +144,7 @@ export function TrustPremiumCard({ overview, onExplore }: TrustPremiumCardProps)
           </div>
         </div>
 
-        {/* Key Privileges + Independent Daily Cash Rewards Summary */}
+        {/* Key Privileges + Automated Tier Reward Summary */}
         <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-4 lg:border-s lg:border-[#1E3158] lg:ps-5">
           <div className="space-y-1">
             <p className="text-[11px] uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -150,15 +164,19 @@ export function TrustPremiumCard({ overview, onExplore }: TrustPremiumCardProps)
           <div className="space-y-1">
             <p className="text-[11px] uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
               <Coins className="h-3.5 w-3.5 text-amber-400" />
-              Daily Cash Rewards
+              {tierRewards ? `${tierRewards.effectiveTier} Tier Reward` : 'Customer Rewards'}
             </p>
             <p className="font-mono tabular-nums text-sm font-bold text-emerald-300">
-              {formatCurrency(totalRewardCashCents / 100)}
+              {assignedRewardDisplay
+                ? `${assignedRewardDisplay} / ${assignedFrequencyDisplay}`
+                : formatCurrency(totalRewardCashCents / 100)}
             </p>
             <p className="text-[11px] text-slate-400">
               {pendingRewardCashCents > 0
                 ? `${formatCurrency(pendingRewardCashCents / 100)} pending admin credit`
-                : 'Daily Check-In · Separate from tiers'}
+                : tierRewards?.alreadyClaimedCurrentPeriod
+                ? `Claimed for ${tierRewards.currentPeriodKey}`
+                : 'Auto-assigned by customer tier'}
             </p>
           </div>
         </div>

@@ -28,7 +28,11 @@ import {
   superAdminSetCustomerWithdrawalAccess,
   superAdminUpdateWithdrawalStatus,
 } from '../lib/firestoreAdmin';
-import { timestampToIso } from '../lib/firestoreFinancials';
+import {
+  readQueryFresh,
+  resolveInvestmentMaturityIso,
+  timestampToIso,
+} from '../lib/firestoreFinancials';
 import { centsToDollars, dollarsToCents } from '../lib/orbitMath';
 import {
   evaluateCustomerWithdrawalAccessGate,
@@ -101,7 +105,11 @@ interface CustomerLedgerSummary {
   fullName: string;
   email: string;
   withdrawalAccessApproved: boolean;
+  withdrawalAccessUpdatedAt: string | null;
+  withdrawalAccessUpdatedBy: string | null;
   gateStatus: WithdrawalAccessGateStatus;
+  nextMaturityAt: string | null;
+  eligibilityReason: string;
   availableCents: number;
   totalDepositedCents: number;
   totalWithdrawnCents: number;
@@ -204,13 +212,13 @@ export function AdminWithdrawalPanel({
     try {
       const [reqSnap, feeSnap, ruleSnap, auditSnap, usersSnap, cashSnap, invSnap, settingsSnap] =
         await Promise.all([
-          getDocs(collection(db, 'withdrawalRequests')),
+          readQueryFresh(collection(db, 'withdrawalRequests')),
           getDocs(collection(db, 'withdrawalFeeConfigs')).catch(() => null),
           getDoc(doc(db, 'withdrawalEligibilityRules', 'default')).catch(() => null),
           getDocs(collection(db, 'withdrawalAuditLogs')).catch(() => null),
-          getDocs(collection(db, 'users')).catch(() => null),
+          readQueryFresh(collection(db, 'users')).catch(() => null),
           getDocs(collection(db, 'customerCashAccounts')).catch(() => null),
-          getDocs(collection(db, 'investments')).catch(() => null),
+          readQueryFresh(collection(db, 'investments')).catch(() => null),
           getDoc(doc(db, 'platformSettings', 'default')).catch(() => null),
         ]);
 
@@ -220,15 +228,29 @@ export function AdminWithdrawalPanel({
 
       const userMap = new Map<
         string,
-        { fullName: string; email: string; status: string; withdrawalAccessApproved: boolean }
+        {
+          fullName: string;
+          email: string;
+          status: string;
+          withdrawalAccessApproved: boolean;
+          withdrawalAccessUpdatedAt: string | null;
+          withdrawalAccessUpdatedBy: string | null;
+        }
       >();
       (usersSnap?.docs || []).forEach((u) => {
         const d = u.data();
+        const updatedAt = d.withdrawalAccessUpdatedAt ? timestampToIso(d.withdrawalAccessUpdatedAt) : null;
+        const updatedBy =
+          typeof d.withdrawalAccessUpdatedBy === 'string' && d.withdrawalAccessUpdatedBy.trim()
+            ? d.withdrawalAccessUpdatedBy.trim()
+            : null;
         userMap.set(u.id, {
           fullName: String(d.fullName || 'Investor'),
           email: String(d.email || ''),
           status: String(d.status || 'active'),
           withdrawalAccessApproved: d.withdrawalAccessApproved === true,
+          withdrawalAccessUpdatedAt: updatedAt,
+          withdrawalAccessUpdatedBy: updatedBy,
         });
       });
 
@@ -360,20 +382,26 @@ export function AdminWithdrawalPanel({
               accruedProfitCents: Number(x.accruedProfitCents || 0),
               status: String(x.status || 'active'),
               startedAt: timestampToIso(x.startedAt),
-              maturityAt: x.maturityAt ? timestampToIso(x.maturityAt) : null,
+              maturityAt: resolveInvestmentMaturityIso(x as Record<string, unknown>),
               completedAt: x.completedAt ? timestampToIso(x.completedAt) : null,
               superAdminCompletedBy:
                 typeof x.superAdminCompletedBy === 'string' ? x.superAdminCompletedBy : null,
             };
           }),
           withdrawalAccessApproved: info.withdrawalAccessApproved,
+          withdrawalApprovedAt: info.withdrawalAccessApproved ? info.withdrawalAccessUpdatedAt : null,
+          withdrawalApprovedBy: info.withdrawalAccessApproved ? info.withdrawalAccessUpdatedBy : null,
         });
         return {
           uid,
           fullName: info.fullName,
           email: info.email,
           withdrawalAccessApproved: info.withdrawalAccessApproved,
+          withdrawalAccessUpdatedAt: info.withdrawalAccessUpdatedAt,
+          withdrawalAccessUpdatedBy: info.withdrawalAccessUpdatedBy,
           gateStatus: gate.gateStatus,
+          nextMaturityAt: gate.nextMaturityAt,
+          eligibilityReason: gate.eligibilityReason,
           availableCents: Number(cash.availableCents || 0),
           totalDepositedCents: Number(cash.totalDepositedCents || 0),
           totalWithdrawnCents: Number(cash.totalWithdrawnCents || 0),
@@ -1058,25 +1086,41 @@ export function AdminWithdrawalPanel({
                         <td className="px-4 py-3">
                           <span className="text-emerald-300 font-semibold">{c.maturedInvestmentsCount} Matured</span>
                           <span className="text-slate-400"> · {c.activeInvestmentsCount} Active</span>
+                          {c.nextMaturityAt && (
+                            <div className="mt-0.5 text-[10px] text-slate-400">
+                              Next maturity: {formatDateTime(c.nextMaturityAt)}
+                            </div>
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <span
                             className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                              c.gateStatus === 'approved'
+                              c.gateStatus === 'eligible'
                                 ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                : c.gateStatus === 'awaiting_admin_approval'
-                                  ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
-                                  : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
+                                : c.gateStatus === 'approved_awaiting_maturity'
+                                  ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                                  : c.gateStatus === 'matured_awaiting_admin_approval'
+                                    ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                                    : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
                             }`}
                           >
-                            {c.gateStatus === 'approved'
-                              ? 'Unlocked'
-                              : c.gateStatus === 'awaiting_admin_approval'
-                                ? 'Awaiting Approval'
-                                : c.withdrawalAccessApproved
-                                  ? 'Pre-Approved (Not Matured)'
-                                  : 'Not Matured'}
+                            {c.gateStatus === 'eligible'
+                              ? 'Eligible · Unlocked'
+                              : c.gateStatus === 'approved_awaiting_maturity'
+                                ? 'Approved · Awaiting Maturity'
+                                : c.gateStatus === 'matured_awaiting_admin_approval'
+                                  ? 'Matured · Awaiting Approval'
+                                  : 'Not Approved · Not Matured'}
                           </span>
+                          {c.withdrawalAccessUpdatedAt && (
+                            <div className="mt-1 text-[10px] text-slate-400">
+                              {c.withdrawalAccessApproved ? 'Approved' : 'Updated'} {formatDateTime(c.withdrawalAccessUpdatedAt)}
+                              {c.withdrawalAccessUpdatedBy ? ` · ${c.withdrawalAccessUpdatedBy}` : ''}
+                            </div>
+                          )}
+                          <div className="mt-0.5 text-[10px] text-slate-500 max-w-xs leading-snug">
+                            {c.eligibilityReason}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-slate-300">{c.totalRequests}</td>
                         {isSuperAdmin && (
@@ -1088,13 +1132,17 @@ export function AdminWithdrawalPanel({
                                 setActionBusy(true);
                                 try {
                                   const nextApproved = !c.withdrawalAccessApproved;
-                                  await superAdminSetCustomerWithdrawalAccess({
+                                  const result = await superAdminSetCustomerWithdrawalAccess({
                                     adminUid,
                                     userId: c.uid,
                                     approved: nextApproved,
                                   });
                                   onNotifyOk(
-                                    `Withdrawal access ${nextApproved ? 'enabled' : 'disabled'} individually for ${c.email}.`
+                                    nextApproved
+                                      ? result.eligibilityStatus === 'eligible'
+                                        ? `Withdrawal access approved and unlocked for ${c.email}.`
+                                        : `Withdrawal access approved for ${c.email} (awaiting investment maturity).`
+                                      : `Withdrawal approval revoked for ${c.email}.`
                                   );
                                   await loadWorkspace();
                                   await onRefreshOverview();
@@ -1114,7 +1162,7 @@ export function AdminWithdrawalPanel({
                                   : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 border border-emerald-400/30'
                               }`}
                             >
-                              {c.withdrawalAccessApproved ? 'Disable Withdrawal' : 'Enable Withdrawal'}
+                              {c.withdrawalAccessApproved ? 'Revoke Approval' : 'Approve Access'}
                             </button>
                           </td>
                         )}

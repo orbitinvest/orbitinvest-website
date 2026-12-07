@@ -12,24 +12,35 @@ import {
   User,
 } from 'lucide-react';
 import { useCms } from '../lib/cmsContext';
-import { isSafeMediaUrl } from '../lib/mediaRegistry';
+import { isSafeMediaUrl, OFFICIAL_ORBITINVEST_LOGO_SRC } from '../lib/mediaRegistry';
+
+export type OrbitLogoSize = 'sm' | 'md' | 'lg' | 'xl';
+
+const LOGO_SIZE_CLASSES: Record<OrbitLogoSize, string> = {
+  sm: 'h-9',
+  md: 'h-10 sm:h-11',
+  lg: 'h-14 sm:h-16',
+  xl: 'h-24 sm:h-28',
+};
 
 export function OrbitInvestWordmark({
-  logoFilename,
   slotKey = 'logo_main',
   companyName = 'ORBITINVEST',
   subtitle = 'Invest · Grow · Prosper',
   showSubtitle = false,
+  size = 'md',
 }: {
+  /** @deprecated Legacy publicLogos override is intentionally ignored so the central official ORBITINVEST logo asset is always used. */
   logoFilename?: string | null;
   slotKey?: string;
   companyName?: string;
   subtitle?: string;
   showSubtitle?: boolean;
+  size?: OrbitLogoSize;
 }) {
   const cms = useCms();
-  const slot = cms.getMediaSlot(slotKey, logoFilename ?? null);
-  const resolvedSrc = slot.enabled ? slot.src : null;
+  const slot = cms.getMediaSlot(slotKey);
+  const resolvedSrc = slot.enabled ? slot.src || OFFICIAL_ORBITINVEST_LOGO_SRC : null;
   const [imgErr, setImgErr] = useState(false);
 
   useEffect(() => {
@@ -37,41 +48,33 @@ export function OrbitInvestWordmark({
   }, [resolvedSrc]);
 
   const isRenderableUrl = Boolean(resolvedSrc && isSafeMediaUrl(resolvedSrc));
+  const isOfficialAsset = resolvedSrc === OFFICIAL_ORBITINVEST_LOGO_SRC;
+  const heightCls = LOGO_SIZE_CLASSES[size] || LOGO_SIZE_CLASSES.md;
+
+  if (slot.enabled && isRenderableUrl && resolvedSrc && !imgErr) {
+    return (
+      <div
+        className="inline-flex items-center select-none shrink-0"
+        data-media-slot={slotKey}
+        data-no-translate="true"
+      >
+        <img
+          src={resolvedSrc}
+          alt={slot.altText || `${companyName} — ${subtitle}`}
+          width={1536}
+          height={1024}
+          decoding="async"
+          onError={() => setImgErr(true)}
+          style={isOfficialAsset ? { objectFit: 'contain' } : slot.imageStyle}
+          className={`${heightCls} w-auto max-w-full block object-contain shrink-0`}
+        />
+        <span className="sr-only">{companyName}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="inline-flex items-center gap-2.5 select-none" data-media-slot={slotKey}>
-      {slot.enabled && (
-        isRenderableUrl && resolvedSrc && !imgErr ? (
-          <div
-            className={`h-9 w-9 overflow-hidden border border-amber-400/50 bg-[#0B152C] shrink-0 flex items-center justify-center ${slot.radiusClass}`}
-          >
-            <img
-              src={resolvedSrc}
-              alt={slot.altText || companyName}
-              onError={() => setImgErr(true)}
-              style={slot.imageStyle}
-              className="h-full w-full"
-            />
-          </div>
-        ) : (
-          <div className="h-9 w-9 rounded-lg bg-gradient-to-br from-amber-400 via-amber-500 to-yellow-600 flex items-center justify-center shadow-sm shrink-0">
-            <svg viewBox="0 0 28 28" className="h-5 w-5" aria-hidden="true">
-              <ellipse
-                cx="14"
-                cy="14"
-                rx="10.5"
-                ry="4.2"
-                transform="rotate(-28 14 14)"
-                fill="none"
-                stroke="#060D1F"
-                strokeWidth="2.1"
-              />
-              <circle cx="14" cy="14" r="3.4" fill="#060D1F" />
-              <circle cx="21" cy="9" r="1.6" fill="#060D1F" />
-            </svg>
-          </div>
-        )
-      )}
       <div className="leading-tight text-start">
         <span className="font-display text-sm sm:text-base font-extrabold tracking-wide text-white block">
           {companyName}

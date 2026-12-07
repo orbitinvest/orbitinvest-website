@@ -19,7 +19,7 @@ import {
   MarketSeriesPoint,
   MarketTimeframe,
 } from '../types';
-import { apiRequest, formatCurrency, formatDateTime } from '../lib/api';
+import { apiRequest, formatCurrency, formatDateTime, formatMarketPrice } from '../lib/api';
 import { ChartDirectInvestBox } from './ChartDirectInvestBox';
 
 const TIMEFRAMES: MarketTimeframe[] = ['1D', '1W', '1M', '3M', '6M', '1Y', 'ALL'];
@@ -252,8 +252,15 @@ export function SingleAssetMarketChart({
     return { change, pct };
   }, [series, quote.change, quote.percentChange]);
 
-  const displayPrice =
-    quote.price ?? (series.length ? series[series.length - 1].close : null);
+  const validQuotePrice =
+    typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+      ? quote.price
+      : null;
+  const latestSeriesClose =
+    series.length && Number.isFinite(series[series.length - 1].close) && series[series.length - 1].close > 0
+      ? series[series.length - 1].close
+      : null;
+  const displayPrice = validQuotePrice ?? latestSeriesClose;
   const displayChange = range === '1D' && quote.change !== null ? quote.change : periodDelta.change;
   const displayPct = range === '1D' && quote.percentChange !== null ? quote.percentChange : periodDelta.pct;
   const isPositive = displayChange >= 0;
@@ -464,7 +471,7 @@ export function SingleAssetMarketChart({
                   strokeDasharray="4 4"
                 />
                 <text
-                  x={Math.min(padLeft + plotW - 120, xAt(ipoTransitionIdx) + 6)}
+                  x={Math.min(padLeft + plotW - 150, xAt(ipoTransitionIdx) + 6)}
                   y={padTop + 13}
                   fill="#E5B94C"
                   fontSize="10"
@@ -698,25 +705,45 @@ export function SingleAssetMarketChart({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-3 pt-1">
-              <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold text-white tracking-tight">
-                {displayPrice !== null ? formatCurrency(displayPrice) : '—'}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 font-mono tabular-nums text-sm font-semibold ${
-                  isPositive ? 'text-emerald-400' : 'text-red-400'
-                }`}
-              >
-                {isPositive ? (
-                  <TrendingUp className="h-4 w-4" />
-                ) : (
-                  <TrendingDown className="h-4 w-4" />
+            <div className="space-y-1 pt-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                <span>
+                  {quote.isMarketOpen && quote.dataMode === 'live'
+                    ? 'Current Market Price'
+                    : 'Current Market Price · Delayed Close'}
+                </span>
+                {typeof quote.ipoPrice === 'number' && quote.ipoPrice > 0 && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-amber-300/85">
+                      IPO Price: {formatMarketPrice(quote.ipoPrice)}
+                      {quote.ipoDate ? ` (${quote.ipoDate})` : ''}
+                    </span>
+                  </>
                 )}
-                {isPositive ? '+' : ''}
-                {displayChange.toFixed(2)} ({isPositive ? '+' : ''}
-                {displayPct.toFixed(2)}%)
-                <span className="text-slate-500 font-normal ml-1">{range}</span>
-              </span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-3">
+                <span className="font-mono tabular-nums text-3xl sm:text-4xl font-bold text-white tracking-tight">
+                  {displayPrice !== null ? formatMarketPrice(displayPrice, 'Unavailable') : 'Unavailable'}
+                </span>
+                {displayPrice !== null && (
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono tabular-nums text-sm font-semibold ${
+                      isPositive ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    {isPositive ? (
+                      <TrendingUp className="h-4 w-4" />
+                    ) : (
+                      <TrendingDown className="h-4 w-4" />
+                    )}
+                    {isPositive ? '+' : ''}
+                    {displayChange.toFixed(2)} ({isPositive ? '+' : ''}
+                    {displayPct.toFixed(2)}%)
+                    <span className="text-slate-500 font-normal ml-1">{range}</span>
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -831,7 +858,10 @@ export function SingleAssetMarketChart({
               {symbol === 'SPCX' ? 'Post-IPO High' : '52W High'}
             </span>
             <span className="font-mono tabular-nums text-sm font-semibold text-white">
-              {quote.fiftyTwoWeekHigh ? formatCurrency(quote.fiftyTwoWeekHigh) : formatCurrency(quote.high)}
+              {formatMarketPrice(
+                quote.fiftyTwoWeekHigh && quote.fiftyTwoWeekHigh > 0 ? quote.fiftyTwoWeekHigh : quote.high,
+                '—'
+              )}
             </span>
           </div>
           <div>
@@ -839,7 +869,10 @@ export function SingleAssetMarketChart({
               {symbol === 'SPCX' ? 'Post-IPO Low' : '52W Low'}
             </span>
             <span className="font-mono tabular-nums text-sm font-semibold text-white">
-              {quote.fiftyTwoWeekLow ? formatCurrency(quote.fiftyTwoWeekLow) : formatCurrency(quote.low)}
+              {formatMarketPrice(
+                quote.fiftyTwoWeekLow && quote.fiftyTwoWeekLow > 0 ? quote.fiftyTwoWeekLow : quote.low,
+                '—'
+              )}
             </span>
           </div>
           <div>
@@ -847,17 +880,20 @@ export function SingleAssetMarketChart({
               {symbol === 'SPCX' ? 'IPO Price (Jun 12, 2026)' : 'Previous Close'}
             </span>
             <span className="font-mono tabular-nums text-sm font-semibold text-amber-300">
-              {symbol === 'SPCX' && quote.ipoPrice
-                ? formatCurrency(quote.ipoPrice)
-                : quote.previousClose
-                ? formatCurrency(quote.previousClose)
-                : '—'}
+              {symbol === 'SPCX'
+                ? formatMarketPrice(quote.ipoPrice ?? 135, '$135.00')
+                : formatMarketPrice(quote.previousClose, '—')}
             </span>
           </div>
           <div>
             <span className="text-[11px] uppercase tracking-wider text-slate-500 block">Day Range</span>
             <span className="font-mono tabular-nums text-sm font-semibold text-slate-200">
-              {quote.low && quote.high ? `${formatCurrency(quote.low)} – ${formatCurrency(quote.high)}` : '—'}
+              {typeof quote.low === 'number' &&
+              quote.low > 0 &&
+              typeof quote.high === 'number' &&
+              quote.high > 0
+                ? `${formatMarketPrice(quote.low, '—')} – ${formatMarketPrice(quote.high, '—')}`
+                : '—'}
             </span>
           </div>
         </div>
@@ -1186,7 +1222,7 @@ export function CombinedMarketComparisonChart({
           </div>
           {pt.hasPreIpoSpacex && (
             <span className="text-[10px] text-amber-300/90">
-              SPCX segment includes historical pre-IPO milestone reference
+              SPCX segment includes historical pre-IPO milestone reference (IPO Jun 12, 2026)
             </span>
           )}
         </div>
@@ -1483,7 +1519,7 @@ export function CombinedMarketComparisonChart({
         )}
 
         <p className="text-[11px] text-slate-500">
-          Comparison aligns Tesla (NASDAQ: TSLA) market data with SpaceX (NASDAQ: SPCX, IPO June 12, 2026 at $135.00). Extended ALL timeframes include pre-IPO SpaceX institutional milestone valuations clearly annotated when hovered.
+          Comparison aligns publicly traded Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100, Class A IPO June 12, 2026 at $135.00). Extended ALL timeframes include historical pre-IPO SpaceX milestones clearly annotated when hovered.
         </p>
       </article>
 

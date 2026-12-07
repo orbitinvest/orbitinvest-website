@@ -56,34 +56,34 @@ function safeExternalUrl(raw: string | null | undefined): string | null {
 }
 
 const FALLBACK_SPACEX_QUOTE: MarketQuoteBlock = {
-  configured: true,
-  provider: 'Twelve Data · NASDAQ: SPCX Post-IPO Reference Feed',
+  configured: false,
+  provider: 'Twelve Data · NASDAQ: SPCX Market Feed',
   symbol: 'SPCX',
   exchange: 'NASDAQ',
   currency: 'USD',
-  price: 141.09,
-  open: 139.85,
-  high: 142.4,
-  low: 138.92,
-  previousClose: 139.62,
-  change: 1.47,
-  percentChange: 1.05,
-  volume: 18420000,
-  marketCap: 1114611000000,
-  sharesOutstanding: 7900000000,
-  fiftyTwoWeekHigh: 152.4,
-  fiftyTwoWeekLow: 131.8,
+  price: null,
+  open: null,
+  high: null,
+  low: null,
+  previousClose: null,
+  change: null,
+  percentChange: null,
+  volume: null,
+  marketCap: null,
+  sharesOutstanding: null,
+  fiftyTwoWeekHigh: null,
+  fiftyTwoWeekLow: null,
   ipoPrice: 135.0,
   ipoDate: '2026-06-12',
-  marketStatus: 'Post-IPO NASDAQ Trading',
-  isMarketOpen: true,
-  isStale: false,
-  staleReason: null,
-  fetchedAt: new Date().toISOString(),
-  sourceAttribution: 'NASDAQ: SPCX Post-IPO Reference Feed (IPO Jun 12, 2026 at $135.00)',
-  dataMode: 'reference_post_ipo',
-  dataDelayLabel: 'Post-IPO NASDAQ Reference',
-  note: 'SpaceX completed its NASDAQ IPO on June 12, 2026 at $135.00 per share (~$85.7B gross proceeds) under ticker SPCX.',
+  marketStatus: 'Quote Temporarily Unavailable',
+  isMarketOpen: false,
+  isStale: true,
+  staleReason: 'Live NASDAQ: SPCX quote temporarily unavailable',
+  fetchedAt: null,
+  sourceAttribution: 'NASDAQ: SPCX (Nasdaq-100 · IPO Jun 12, 2026 Class A Shares)',
+  dataMode: 'unconfigured',
+  dataDelayLabel: 'NASDAQ: SPCX',
+  note: 'SpaceX became publicly traded on June 12, 2026 on the Nasdaq under ticker SPCX (Nasdaq-100), offering Class A shares while Elon Musk retains roughly 82% voting power through super-voting Class B shares.',
 };
 
 type CentreSectionTab =
@@ -98,6 +98,7 @@ type CentreSectionTab =
 export function MarketIntelligenceCentre({
   intelligence: initialIntelligence,
   compact = false,
+  hideInvestorsSection = false,
   plans = [],
   combinedPresets = [],
   customerSubscriptions = [],
@@ -107,6 +108,7 @@ export function MarketIntelligenceCentre({
 }: {
   intelligence: IntelligencePayload | null;
   compact?: boolean;
+  hideInvestorsSection?: boolean;
   plans?: InvestmentPlan[];
   combinedPresets?: CombinedAllocationPresetRecord[];
   customerSubscriptions?: StrategySubscriptionRecord[];
@@ -153,21 +155,37 @@ export function MarketIntelligenceCentre({
     return () => unsub();
   }, []);
 
-  const refreshMarketFeeds = useCallback(async (_forceSync = false) => {
+  const refreshMarketFeeds = useCallback(async (forceSync = false) => {
     setRefreshing(true);
     setLastSyncError(null);
     try {
-      const data = await apiRequest<
-        IntelligencePayload | { ok?: boolean; intelligence?: IntelligencePayload }
-      >('/api/public/intelligence', {
-        method: 'GET',
-      });
+      const [data, stratRes] = await Promise.all([
+        apiRequest<IntelligencePayload | { ok?: boolean; intelligence?: IntelligencePayload }>(
+          '/api/public/intelligence',
+          { method: 'GET' }
+        ),
+        apiRequest<{
+          ok?: boolean;
+          strategyMarkets?: IntelligencePayload['strategyMarkets'];
+          strategies?: IntelligencePayload['strategyMarkets'];
+        }>(
+          forceSync ? '/api/public/market/strategies?refresh=1' : '/api/public/market/strategies',
+          { method: 'GET' }
+        ).catch(() => null),
+      ]);
       const payload =
         data && 'intelligence' in data && data.intelligence
           ? data.intelligence
           : (data as IntelligencePayload);
+      const freshStrategyMarkets = stratRes?.strategyMarkets || stratRes?.strategies;
       if (payload && payload.teslaMarket) {
-        setLivePayload(payload);
+        setLivePayload({
+          ...payload,
+          strategyMarkets:
+            freshStrategyMarkets && Object.keys(freshStrategyMarkets).length > 0
+              ? freshStrategyMarkets
+              : payload.strategyMarkets,
+        });
       }
     } catch (err) {
       setLastSyncError(err instanceof Error ? err.message : 'Unable to refresh market feed');
@@ -235,6 +253,7 @@ export function MarketIntelligenceCentre({
     adminConfig.showCombinedChart && cms.isBlockVisible('market.combined_chart', true);
   const canShowInvestors =
     !compact &&
+    !hideInvestorsSection &&
     adminConfig.showInvestorsSection &&
     cms.isBlockVisible('market.investors_directory', true);
   const canShowStrategies =
@@ -312,7 +331,7 @@ export function MarketIntelligenceCentre({
   );
   const intelSubtitle = cms.getText(
     'visitor.intelligence.subtitle',
-    'Full-width institutional market charts, SpaceX June 12, 2026 NASDAQ IPO coverage, verified major shareholders, and 8 interactive strategy backtests.'
+    'Full-width institutional market charts for Tesla (TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100, IPO June 12, 2026), Class A/B governance, xAI acquisition updates, major shareholders, SEC EDGAR filings, and 8 strategy backtests.'
   );
 
   return (
@@ -433,7 +452,7 @@ export function MarketIntelligenceCentre({
                     symbol="SPCX"
                     companyName="SpaceX (Space Exploration Technologies Corp.)"
                     chartTitle="SpaceX Live Stock Chart"
-                    chartBadge="SPACEX LIVE STOCK CHART · NASDAQ: SPCX"
+                    chartBadge="SPACEX LIVE STOCK CHART · NASDAQ: SPCX (NASDAQ-100)"
                     initialQuote={spacexQuote}
                     initialSeries={spacexSeries}
                     defaultRange={adminConfig.defaultRange}
@@ -477,8 +496,12 @@ export function MarketIntelligenceCentre({
                 showInvestors ? (
                   <MajorInvestorsDirectory
                     key="market.investors_directory"
-                    investors={intelligence.majorInvestors}
-                    ownershipHistory={intelligence.investorOwnershipHistory}
+                    investors={Array.isArray(intelligence.majorInvestors) ? intelligence.majorInvestors : []}
+                    ownershipHistory={
+                      Array.isArray(intelligence.investorOwnershipHistory)
+                        ? intelligence.investorOwnershipHistory
+                        : []
+                    }
                     teslaPriceUsd={teslaQuote.price}
                     spacexPriceUsd={spacexQuote.price}
                     adminConfig={adminConfig}
@@ -493,6 +516,7 @@ export function MarketIntelligenceCentre({
                     key="market.strategy_charts"
                     teslaSeries={teslaSeries}
                     spacexSeries={spacexSeries}
+                    strategyMarkets={intelligence.strategyMarkets}
                     adminConfig={adminConfig}
                     plans={plans}
                     customerSubscriptions={customerSubscriptions}
@@ -512,88 +536,90 @@ export function MarketIntelligenceCentre({
                   >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#191C24] pb-4">
               <div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  Official SEC EDGAR Filings, Public IPO Facts &amp; Live FX Desk
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Direct regulatory links for Tesla (CIK 0001318605) and SpaceX (CIK 0001181412 · NASDAQ: SPCX IPO Jun 12, 2026).
-                </p>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    Official SEC EDGAR Filings, IPO Records &amp; Live FX Desk
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Direct regulatory links for Tesla (NASDAQ: TSLA · CIK 0001318605) and SpaceX (NASDAQ: SPCX · Nasdaq-100 · IPO Jun 12, 2026 · CIK 0001181412).
+                  </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Verified Primary Regulatory Records
+                </span>
               </div>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Verified Primary Regulatory Records
-              </span>
-            </div>
 
-            {/* IPO Snapshot Cards */}
-            {intelligence.ipoInfo && intelligence.ipoInfo.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {intelligence.ipoInfo.map((ipo) => {
-                  const link = safeExternalUrl(ipo.filing_url);
-                  return (
-                    <div
-                      key={ipo.id}
-                      className="rounded-xl border border-[#1D2029] bg-[#0E1015] p-4 space-y-2.5"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-display text-sm font-bold text-white">
-                          {ipo.company_id === 'tesla' ? 'Tesla, Inc.' : 'SpaceX'} — {ipo.exchange}: {ipo.symbol}
-                        </span>
-                        <span className="font-mono text-xs text-amber-300 font-semibold">
-                          IPO {ipo.ipo_date}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">IPO Price</span>
-                          <span className="text-white font-semibold">{ipo.ipo_price_display}</span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">Gross Proceeds</span>
-                          <span className="text-white font-semibold">
-                            {ipo.gross_proceeds_usd
-                              ? ipo.gross_proceeds_usd >= 1e9
-                                ? `$${(ipo.gross_proceeds_usd / 1e9).toFixed(1)}B`
-                                : `$${(ipo.gross_proceeds_usd / 1e6).toFixed(1)}M`
-                              : '—'}
+              {/* Listing & IPO Snapshot Cards */}
+              {intelligence.ipoInfo && intelligence.ipoInfo.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {intelligence.ipoInfo.map((ipo) => {
+                    const link = safeExternalUrl(ipo.filing_url);
+                    return (
+                      <div
+                        key={ipo.id}
+                        className="rounded-xl border border-[#1D2029] bg-[#0E1015] p-4 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-display text-sm font-bold text-white">
+                            {ipo.company_id === 'tesla'
+                              ? `Tesla, Inc. — ${ipo.exchange}: ${ipo.symbol}`
+                              : `SpaceX — ${ipo.exchange || 'NASDAQ'}: ${ipo.symbol || 'SPCX'}`}
+                          </span>
+                          <span className="font-mono text-xs text-amber-300 font-semibold">
+                            IPO {ipo.ipo_date || '2026-06-12'}
                           </span>
                         </div>
-                        <div>
-                          <span className="text-[10px] text-slate-500 block">Underwriters</span>
-                          <span className="text-slate-300 line-clamp-1">{ipo.underwriters}</span>
+                        <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+                          <div>
+                            <span className="text-[10px] text-slate-500 block">IPO Price</span>
+                            <span className="text-white font-semibold">{ipo.ipo_price_display}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 block">Gross Proceeds</span>
+                            <span className="text-white font-semibold">
+                              {ipo.gross_proceeds_usd
+                                ? ipo.gross_proceeds_usd >= 1e9
+                                  ? `$${(ipo.gross_proceeds_usd / 1e9).toFixed(1)}B`
+                                  : `$${(ipo.gross_proceeds_usd / 1e6).toFixed(1)}M`
+                                : '—'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] text-slate-500 block">Listing &amp; Underwriters</span>
+                            <span className="text-slate-300 line-clamp-1">{ipo.underwriters}</span>
+                          </div>
                         </div>
+                        <p className="text-xs text-slate-400 leading-relaxed">{ipo.notes}</p>
+                        {link && (
+                          <a
+                            href={link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-amber-300 hover:underline font-medium"
+                          >
+                            {ipo.source_name} <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
                       </div>
-                      <p className="text-xs text-slate-400 leading-relaxed">{ipo.notes}</p>
-                      {link && (
-                        <a
-                          href={link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-amber-300 hover:underline font-medium"
-                        >
-                          {ipo.source_name} <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* SEC Filings + Live FX Split */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              <div className="lg:col-span-7 rounded-xl border border-[#1D2029] bg-[#07080B] overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#191C24] flex items-center justify-between">
-                  <span className="font-display text-sm font-bold text-white">
-                    Recent SEC EDGAR Submissions (TSLA &amp; SPCX)
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-500">Official sec.gov</span>
+                    );
+                  })}
                 </div>
-                <div className="divide-y divide-[#151821] max-h-80 overflow-y-auto">
-                  {[
-                    ...(intelligence.teslaSecFilings?.filings || []).slice(0, 6).map((f) => ({ ...f, ticker: 'TSLA' })),
-                    ...(intelligence.spacexSecFilings?.filings || []).slice(0, 6).map((f) => ({ ...f, ticker: 'SPCX' })),
-                  ]
+              )}
+
+              {/* SEC Filings + Live FX Split */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <div className="lg:col-span-7 rounded-xl border border-[#1D2029] bg-[#07080B] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#191C24] flex items-center justify-between">
+                    <span className="font-display text-sm font-bold text-white">
+                      Recent SEC EDGAR Submissions (TSLA &amp; SPCX)
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">Official sec.gov</span>
+                  </div>
+                  <div className="divide-y divide-[#151821] max-h-80 overflow-y-auto">
+                    {[
+                      ...(intelligence.teslaSecFilings?.filings || []).slice(0, 6).map((f) => ({ ...f, ticker: 'TSLA' })),
+                      ...(intelligence.spacexSecFilings?.filings || []).slice(0, 6).map((f) => ({ ...f, ticker: 'SPCX' })),
+                    ]
                     .sort((a, b) => b.filingDate.localeCompare(a.filingDate))
                     .slice(0, 10)
                     .map((filing) => {

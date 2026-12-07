@@ -30,7 +30,7 @@ const SKIP_TAGS = new Set([
 
 // Skip pure numbers, currencies, percentages, dates, reference codes, tickers, emails, URLs
 const PURE_FINANCIAL_OR_CODE_RE =
-  /^[\s$€£¥₦₹0-9.,%+\-/:()·•—–|#@]+$|^(?:DEP|WDR|INV|TKT|TX|ORD|REF)-[A-Z0-9_-]+$|^https?:\/\/|^[^\s@]+@[^\s@]+\.[^\s@]+$|^(?:ORBITINVEST|TSLA|NASDAQ:\s*TSLA|SpaceX|BTC|USDT|USD|EUR|GBP|TRC20|ERC20|BEP20|TMS|OMP|CMBX|ORBIT XP)$/i;
+  /^[\s$€£¥₦₹0-9.,%+\-/:()·•—–|#@]+$|^(?:DEP|WDR|INV|TKT|TX|ORD|REF)-[A-Z0-9_-]+$|^https?:\/\/|^[^\s@]+@[^\s@]+\.[^\s@]+$|^(?:ORBITINVEST|TSLA|NASDAQ:\s*TSLA|SPCX|NASDAQ:\s*SPCX|SpaceX|BTC|USDT|USD|EUR|GBP|TRC20|ERC20|BEP20|TMS|OMP|CMBX|ORBIT XP)$/i;
 
 function shouldSkipElement(el: Element | null): boolean {
   let cur: Element | null = el;

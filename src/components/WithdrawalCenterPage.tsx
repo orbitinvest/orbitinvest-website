@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowUpFromLine,
   Bitcoin,
+  CalendarClock,
   CheckCircle2,
   Download,
   FileCheck2,
@@ -18,11 +19,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { doc, updateDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   CustomerUser,
   FeeSettlementMode,
+  InvestmentRecord,
   PaymentMethod,
   WithdrawalMethodType,
   WithdrawalReceiptPayload,
@@ -31,16 +33,20 @@ import {
 } from '../types';
 import { formatCurrency, formatDateTime } from '../lib/api';
 import {
+  AuthoritativeUserWithdrawalApproval,
   cancelCustomerWithdrawalRequest,
   createCustomerWithdrawalDestination,
   ExtendedInvestmentRecord,
   ExtendedWithdrawalOverview,
   fetchCustomerWithdrawalOverview,
   fetchServerWithdrawalAccessStatus,
+  resolveInvestmentMaturityIso,
   ServerWithdrawalAccessStatusClient,
   submitCustomerWithdrawalRequest,
+  timestampToIso,
 } from '../lib/firestoreFinancials';
 import {
+  centsToDollars,
   computeWithdrawalFeeQuotePure,
   dollarsToCents,
   maskBankAccount,
@@ -49,7 +55,7 @@ import {
 import {
   evaluateCustomerWithdrawalAccessGate,
   evaluateStrictWithdrawalGovernance,
-  WithdrawalAccessGateStatus,
+  WithdrawalEligibilityStatus,
 } from '../lib/withdrawalGovernance';
 import { useCms } from '../lib/cmsContext';
 
@@ -59,6 +65,7 @@ interface WithdrawalCenterPageProps {
   investments: ExtendedInvestmentRecord[];
   paymentMethods: PaymentMethod[];
   initialOverview?: ExtendedWithdrawalOverview | null;
+  initialServerGate?: ServerWithdrawalAccessStatusClient | null;
   onRefreshDashboard: () => Promise<void> | void;
 }
 
@@ -111,12 +118,20 @@ export function WithdrawalCenterPage({
   investments,
   paymentMethods,
   initialOverview = null,
+  initialServerGate = null,
   onRefreshDashboard,
 }: WithdrawalCenterPageProps) {
   const cms = useCms();
   const [overview, setOverview] = useState<ExtendedWithdrawalOverview | null>(initialOverview);
-  const [serverGate, setServerGate] = useState<ServerWithdrawalAccessStatusClient | null>(null);
-  const [gateChecking, setGateChecking] = useState(true);
+  const [serverGate, setServerGate] = useState<ServerWithdrawalAccessStatusClient | null>(
+    initialServerGate
+  );
+  const [liveApproval, setLiveApproval] = useState<AuthoritativeUserWithdrawalApproval | null>(
+    null
+  );
+  const [liveInvestments, setLiveInvestments] = useState<ExtendedInvestmentRecord[] | null>(null);
+  const [gateChecking, setGateChecking] = useState(!initialServerGate);
+  const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(!initialOverview);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -151,74 +166,230 @@ export function WithdrawalCenterPage({
 
   const isCustomerEmailVerified = Boolean(firebaseUser.emailVerified || userProfile.emailVerified);
 
-  const loadOverview = useCallback(async () => {
-    setGateChecking(true);
-    try {
-      const [serverStatus, res] = await Promise.all([
-        fetchServerWithdrawalAccessStatus(firebaseUser),
-        fetchCustomerWithdrawalOverview({
-          uid: firebaseUser.uid,
-          emailVerified: isCustomerEmailVerified,
-          accountStatus: userProfile.status,
-          withdrawalAccessApproved: userProfile.withdrawalAccessApproved === true,
-          investments,
-          paymentMethods,
-        }),
-      ]);
-      setServerGate(serverStatus);
-      setOverview(res);
-      if (res.destinationsWithIds.length > 0 && !selectedDestDocId) {
-        const def =
-          res.destinationsWithIds.find((d) => d.is_default === 1) || res.destinationsWithIds[0];
-        setSelectedDestDocId(def.docId);
-        setDestMode('saved');
-        setMethodType(def.method_type);
+  const loadOverview = useCallback(
+    async (opts?: { isManualRefresh?: boolean }) => {
+      if (opts?.isManualRefresh) {
+        setRefreshing(true);
+      } else {
+        setGateChecking(true);
       }
-      if (
-        res.governance.eligibleCompletedInvestments.length > 0 &&
-        !res.governance.eligibleCompletedInvestments.some((i) => i.id === eligibleInvestmentDocId)
-      ) {
-        setEligibleInvestmentDocId(res.governance.eligibleCompletedInvestments[0].id);
+      setErrorMsg('');
+      try {
+        const [serverStatus, res] = await Promise.all([
+          fetchServerWithdrawalAccessStatus(firebaseUser),
+          fetchCustomerWithdrawalOverview({
+            uid: firebaseUser.uid,
+            emailVerified: isCustomerEmailVerified,
+            accountStatus: userProfile.status,
+            withdrawalAccessApproved: userProfile.withdrawalAccessApproved === true,
+            investments,
+            paymentMethods,
+          }),
+        ]);
+        setServerGate(serverStatus);
+        setOverview(res);
+        setLiveApproval(res.userApproval);
+        setLiveInvestments(res.liveInvestments);
+
+        if (res.destinationsWithIds.length > 0 && !selectedDestDocId) {
+          const def =
+            res.destinationsWithIds.find((d) => d.is_default === 1) || res.destinationsWithIds[0];
+          setSelectedDestDocId(def.docId);
+          setDestMode('saved');
+          setMethodType(def.method_type);
+        }
+        if (
+          res.governance.eligibleCompletedInvestments.length > 0 &&
+          !res.governance.eligibleCompletedInvestments.some((i) => i.id === eligibleInvestmentDocId)
+        ) {
+          setEligibleInvestmentDocId(res.governance.eligibleCompletedInvestments[0].id);
+        }
+        const supported = res.eligibilityRules.supportedMethods || ['bank_transfer', 'bitcoin'];
+        if (supported.length > 0 && !supported.includes(methodType)) {
+          setMethodType(supported[0] as WithdrawalMethodType);
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to load Withdrawal Center.');
+      } finally {
+        setLoading(false);
+        setGateChecking(false);
+        setRefreshing(false);
       }
-      const supported = res.eligibilityRules.supportedMethods || ['bank_transfer', 'bitcoin'];
-      if (supported.length > 0 && !supported.includes(methodType)) {
-        setMethodType(supported[0] as WithdrawalMethodType);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load Withdrawal Center.');
-    } finally {
-      setLoading(false);
-      setGateChecking(false);
-    }
-  }, [
-    firebaseUser,
-    isCustomerEmailVerified,
-    userProfile.status,
-    userProfile.withdrawalAccessApproved,
-    investments,
-    paymentMethods,
-    methodType,
-    selectedDestDocId,
-    eligibleInvestmentDocId,
-  ]);
+    },
+    [
+      firebaseUser,
+      isCustomerEmailVerified,
+      userProfile.status,
+      userProfile.withdrawalAccessApproved,
+      investments,
+      paymentMethods,
+      methodType,
+      selectedDestDocId,
+      eligibleInvestmentDocId,
+    ]
+  );
 
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
 
-  const effectiveWithdrawalAccessApproved = useMemo(() => {
-    const clientApproved =
-      overview?.governance.withdrawalAccessApproved ?? userProfile.withdrawalAccessApproved === true;
-    if (serverGate) {
-      return serverGate.withdrawalAccessApproved === true && clientApproved;
+  // Real-time Firestore sync on users/{uid} so Super Admin approval or revocation
+  // immediately updates this Withdrawal page without logout/login.
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    const unsubscribeUser = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data();
+        const approved = raw?.withdrawalAccessApproved === true;
+        const updatedAtIso = raw?.withdrawalAccessUpdatedAt
+          ? timestampToIso(raw.withdrawalAccessUpdatedAt)
+          : null;
+        const updatedBy =
+          typeof raw?.withdrawalAccessUpdatedBy === 'string' &&
+          raw.withdrawalAccessUpdatedBy.trim()
+            ? raw.withdrawalAccessUpdatedBy.trim()
+            : null;
+        const note =
+          typeof raw?.withdrawalAccessNote === 'string' && raw.withdrawalAccessNote.trim()
+            ? raw.withdrawalAccessNote.trim()
+            : null;
+
+        setLiveApproval({
+          withdrawalAccessApproved: approved,
+          withdrawalApprovedAt: approved ? updatedAtIso : null,
+          withdrawalApprovedBy: approved ? updatedBy : null,
+          withdrawalAccessUpdatedAt: updatedAtIso,
+          withdrawalAccessUpdatedBy: updatedBy,
+          withdrawalAccessNote: note,
+        });
+
+        // Re-sync trusted server gate in background whenever authoritative user record changes
+        void fetchServerWithdrawalAccessStatus(firebaseUser).then((freshServer) => {
+          if (freshServer) {
+            setServerGate(freshServer);
+          }
+        });
+      },
+      (err) => {
+        console.warn('Withdrawal live user listener warning:', err.message);
+      }
+    );
+
+    const unsubscribeInvestments = onSnapshot(
+      query(collection(db, 'investments'), where('userId', '==', uid)),
+      (snap) => {
+        const planNames = new Map(investments.map((i) => [i.docId, i.plan_name]));
+        const categoryGroups = new Map(investments.map((i) => [i.docId, i.category_group]));
+        const freshInvs: ExtendedInvestmentRecord[] = snap.docs
+          .map((d, idx) => {
+            const data = d.data() as Record<string, unknown>;
+            const principalCents = Number(data.principalCents || 0);
+            const accruedProfitCents = Number(data.accruedProfitCents || 0);
+            const planCode = String(data.planCode || '');
+            return {
+              id: idx + 1,
+              docId: d.id,
+              user_id: idx + 1,
+              plan_code: planCode,
+              plan_name: planNames.get(d.id) || planCode,
+              category_group: (data.portfolioType || categoryGroups.get(d.id) || 'strategy') as
+                | 'tesla'
+                | 'spacex'
+                | 'combined'
+                | 'strategy',
+              principal_amount: centsToDollars(principalCents),
+              principalCents,
+              accrued_profit: centsToDollars(accruedProfitCents),
+              accruedProfitCents,
+              status: String(data.status || 'active') as InvestmentRecord['status'],
+              reconciliation_status: (data.reconciliationStatus || 'reconciled') as
+                | 'reconciled'
+                | 'pending_custody'
+                | 'closed',
+              started_at: timestampToIso(data.startedAt),
+              maturity_at: resolveInvestmentMaturityIso(data),
+              completedAt: data.completedAt ? timestampToIso(data.completedAt) : null,
+              superAdminCompletedBy:
+                typeof data.superAdminCompletedBy === 'string' ? data.superAdminCompletedBy : null,
+            };
+          })
+          .sort((a, b) => (b.started_at || '').localeCompare(a.started_at || ''));
+
+        setLiveInvestments(freshInvs);
+        void fetchServerWithdrawalAccessStatus(firebaseUser).then((freshServer) => {
+          if (freshServer) {
+            setServerGate(freshServer);
+          }
+        });
+      },
+      (err) => {
+        console.warn('Withdrawal live investments listener warning:', err.message);
+      }
+    );
+
+    return () => {
+      unsubscribeUser();
+      unsubscribeInvestments();
+    };
+  }, [firebaseUser, investments]);
+
+  const handleCheckStatusAgain = useCallback(async () => {
+    await Promise.all([
+      loadOverview({ isManualRefresh: true }),
+      Promise.resolve(onRefreshDashboard()).catch(() => undefined),
+    ]);
+  }, [loadOverview, onRefreshDashboard]);
+
+  const activeInvestments = useMemo(
+    () => liveInvestments ?? overview?.liveInvestments ?? investments,
+    [liveInvestments, overview?.liveInvestments, investments]
+  );
+
+  // Authoritative fresh approval state from Firestore (`users/{uid}`) and server gate
+  const effectiveApprovalMeta = useMemo<AuthoritativeUserWithdrawalApproval>(() => {
+    if (liveApproval) {
+      return {
+        ...liveApproval,
+        withdrawalAccessApproved:
+          serverGate && liveApproval.withdrawalAccessApproved !== serverGate.withdrawalAccessApproved
+            ? // Prefer live Firestore snapshot for display while server gate syncs; fail-closed for unlock below
+              liveApproval.withdrawalAccessApproved
+            : liveApproval.withdrawalAccessApproved,
+      };
     }
-    return clientApproved;
-  }, [overview, userProfile.withdrawalAccessApproved, serverGate]);
+    if (serverGate) {
+      return {
+        withdrawalAccessApproved: serverGate.withdrawalAccessApproved === true,
+        withdrawalApprovedAt: serverGate.withdrawalApprovedAt,
+        withdrawalApprovedBy: serverGate.withdrawalApprovedBy,
+        withdrawalAccessUpdatedAt: serverGate.withdrawalAccessUpdatedAt,
+        withdrawalAccessUpdatedBy: serverGate.withdrawalAccessUpdatedBy,
+        withdrawalAccessNote: serverGate.withdrawalAccessNote,
+      };
+    }
+    if (overview?.userApproval) {
+      return overview.userApproval;
+    }
+    const approved = userProfile.withdrawalAccessApproved === true;
+    return {
+      withdrawalAccessApproved: approved,
+      withdrawalApprovedAt: approved ? userProfile.withdrawalApprovedAt || userProfile.withdrawalAccessUpdatedAt || null : null,
+      withdrawalApprovedBy: approved ? userProfile.withdrawalApprovedBy || userProfile.withdrawalAccessUpdatedBy || null : null,
+      withdrawalAccessUpdatedAt: userProfile.withdrawalAccessUpdatedAt || null,
+      withdrawalAccessUpdatedBy: userProfile.withdrawalAccessUpdatedBy || null,
+      withdrawalAccessNote: userProfile.withdrawalAccessNote || null,
+    };
+  }, [liveApproval, serverGate, overview?.userApproval, userProfile]);
+
+  const effectiveWithdrawalAccessApproved = effectiveApprovalMeta.withdrawalAccessApproved;
 
   const localGate = useMemo(
     () =>
       evaluateCustomerWithdrawalAccessGate({
-        investments: investments.map((i) => ({
+        investments: activeInvestments.map((i) => ({
           id: i.docId,
           planCode: i.plan_code,
           planName: i.plan_name,
@@ -231,21 +402,48 @@ export function WithdrawalCenterPage({
           superAdminCompletedBy: i.superAdminCompletedBy,
         })),
         withdrawalAccessApproved: effectiveWithdrawalAccessApproved,
+        withdrawalApprovedAt: effectiveApprovalMeta.withdrawalApprovedAt,
+        withdrawalApprovedBy: effectiveApprovalMeta.withdrawalApprovedBy,
       }),
-    [investments, effectiveWithdrawalAccessApproved]
+    [activeInvestments, effectiveWithdrawalAccessApproved, effectiveApprovalMeta]
   );
 
-  // Fail-closed: if EITHER server check OR live Firestore check is not 'approved', do not open the withdrawal dashboard.
-  const effectiveGateStatus: WithdrawalAccessGateStatus = useMemo(() => {
-    const sStatus = serverGate?.gateStatus;
-    const cStatus = localGate.gateStatus;
-    if (sStatus === 'not_matured' || cStatus === 'not_matured') return 'not_matured';
-    if (sStatus === 'awaiting_admin_approval' || cStatus === 'awaiting_admin_approval') {
-      return 'awaiting_admin_approval';
+  // Authoritative 4-state status with fail-closed security:
+  // Withdrawal submission ONLY unlocks ('eligible') when BOTH fresh Firestore data AND server gate confirm approval + maturity.
+  const effectiveEligibilityStatus: WithdrawalEligibilityStatus = useMemo(() => {
+    const clientApproved = effectiveWithdrawalAccessApproved;
+    const clientMatured = localGate.hasMaturedInvestment;
+
+    const approvedConfirmed = serverGate
+      ? clientApproved && serverGate.withdrawalAccessApproved === true
+      : clientApproved;
+    const maturedConfirmed = serverGate
+      ? clientMatured && serverGate.hasMaturedInvestment === true
+      : clientMatured;
+
+    if (approvedConfirmed && maturedConfirmed) {
+      return 'eligible';
     }
-    if (sStatus === 'approved' && cStatus === 'approved') return 'approved';
-    return cStatus;
-  }, [serverGate, localGate]);
+    if (clientApproved && !maturedConfirmed) {
+      return 'approved_awaiting_maturity';
+    }
+    if (!clientApproved && maturedConfirmed) {
+      return 'matured_awaiting_admin_approval';
+    }
+    return 'not_approved_not_matured';
+  }, [effectiveWithdrawalAccessApproved, localGate.hasMaturedInvestment, serverGate]);
+
+  const effectiveMaturityDate =
+    localGate.nextMaturityAt ||
+    serverGate?.nextMaturityAt ||
+    localGate.investmentMaturityDate ||
+    serverGate?.investmentMaturityDate ||
+    null;
+
+  const effectiveMaturedCount = Math.max(
+    localGate.maturedInvestments.length,
+    serverGate?.maturedInvestmentsCount || 0
+  );
 
   const numericAmountUsd = Number(amountInput) || 0;
   const requestedAmountCents = numericAmountUsd > 0 ? dollarsToCents(numericAmountUsd) : 0;
@@ -256,6 +454,8 @@ export function WithdrawalCenterPage({
       accountStatus: userProfile.status,
       emailVerified: isCustomerEmailVerified,
       withdrawalAccessApproved: effectiveWithdrawalAccessApproved,
+      withdrawalApprovedAt: effectiveApprovalMeta.withdrawalApprovedAt,
+      withdrawalApprovedBy: effectiveApprovalMeta.withdrawalApprovedBy,
       availableCashCents: overview.summary.availableCashCents,
       reservedCashCents: overview.summary.reservedCashCents,
       requestedAmountCents,
@@ -265,7 +465,7 @@ export function WithdrawalCenterPage({
       dailyLimitCents: overview.eligibility.limits.dailyLimitCents,
       monthlyUsedCents: overview.summary.monthlyWithdrawnAndPendingCents,
       monthlyLimitCents: overview.eligibility.limits.monthlyLimitCents,
-      investments: investments.map((i) => ({
+      investments: activeInvestments.map((i) => ({
         id: i.docId,
         planCode: i.plan_code,
         planName: i.plan_name,
@@ -283,8 +483,9 @@ export function WithdrawalCenterPage({
     userProfile.status,
     isCustomerEmailVerified,
     effectiveWithdrawalAccessApproved,
+    effectiveApprovalMeta,
     requestedAmountCents,
-    investments,
+    activeInvestments,
   ]);
 
   const liveQuote = useMemo(() => {
@@ -406,7 +607,7 @@ export function WithdrawalCenterPage({
         overview,
         accountStatus: userProfile.status,
         withdrawalAccessApproved: effectiveWithdrawalAccessApproved,
-        investments,
+        investments: activeInvestments,
         eligibleCompletedInvestmentId: eligibleInvestmentDocId,
         requestedAmountUsd: numericAmountUsd,
         methodType,
@@ -497,8 +698,118 @@ export function WithdrawalCenterPage({
     );
   }
 
-  // STRICT 3-STATE ACCESS GATE: Do NOT open the withdrawal dashboard unless matured AND personally approved by Super Admin
-  if (effectiveGateStatus === 'not_matured') {
+  // STRICT 4-STATE ACCESS GATE:
+  // Separates Super Admin withdrawal approval from investment maturity while enforcing BOTH before unlocking submission.
+  if (effectiveEligibilityStatus === 'approved_awaiting_maturity') {
+    return (
+      <section
+        aria-label="Withdrawal Access Approved — Awaiting Investment Maturity"
+        className="max-w-2xl mx-auto rounded-2xl border border-emerald-400/35 bg-gradient-to-b from-[#0E1C3A] to-[#081125] p-7 sm:p-9 space-y-5 shadow-xl"
+      >
+        <div className="flex items-start gap-4">
+          <div className="h-12 w-12 rounded-xl border border-emerald-400/40 bg-emerald-500/15 flex items-center justify-center shrink-0">
+            <CalendarClock className="h-6 w-6 text-emerald-300" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-300">
+                Super Admin Approved
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                Awaiting Maturity Date
+              </span>
+            </div>
+            <h2 className="font-display text-2xl font-bold text-white tracking-tight">
+              Withdrawal Access Approved — Awaiting Investment Maturity
+            </h2>
+          </div>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3 pt-1">
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Super Admin Approval: Approved
+            </div>
+            <p className="text-[11px] text-slate-300 mt-1">
+              {effectiveApprovalMeta.withdrawalApprovedAt
+                ? `Approved on ${formatDateTime(effectiveApprovalMeta.withdrawalApprovedAt)}`
+                : 'Your account withdrawal access has been authorized by ORBITINVEST Administration.'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+              <Lock className="h-4 w-4 shrink-0" />
+              Investment Maturity: Pending
+            </div>
+            <p className="text-[11px] text-slate-200 mt-1">
+              {effectiveMaturityDate ? (
+                <>
+                  Scheduled Maturity Date:{' '}
+                  <span className="font-mono font-bold text-white">
+                    {effectiveMaturityDate.slice(0, 10)}
+                  </span>
+                </>
+              ) : (
+                'A qualifying investment must reach its scheduled maturity date.'
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-4 text-sm text-slate-200 leading-relaxed border-y border-[#1E3158] py-5">
+          <p>
+            ORBITINVEST Administration has <strong className="text-emerald-300">approved</strong>{' '}
+            withdrawal access for your account.
+          </p>
+          <p>
+            However, administrator approval does not bypass the investment maturity schedule. You
+            must wait until your qualifying investment reaches its scheduled maturity date
+            {effectiveMaturityDate ? (
+              <>
+                {' '}
+                (<span className="font-mono font-semibold text-white">{effectiveMaturityDate.slice(0, 10)}</span>)
+              </>
+            ) : (
+              ''
+            )}{' '}
+            before submitting a withdrawal request.
+          </p>
+          <p>
+            Once your investment reaches maturity, the Withdrawal Center will unlock automatically
+            with no additional approval step required.
+          </p>
+          <p className="font-semibold text-amber-300">ORBITINVEST Investor Relations</p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          {effectiveMaturityDate ? (
+            <span className="text-xs text-slate-300">
+              Scheduled Investment Maturity:{' '}
+              <span className="font-mono font-semibold text-amber-300">
+                {effectiveMaturityDate.slice(0, 10)}
+              </span>
+            </span>
+          ) : (
+            <span className="text-xs text-slate-400">
+              Your approval is saved and synchronized with your account record.
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void handleCheckStatusAgain()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-emerald-400 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-emerald-300 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Checking...' : 'Check Status Again'}
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (effectiveEligibilityStatus === 'not_approved_not_matured') {
     return (
       <section
         aria-label="Withdrawal Not Yet Available"
@@ -518,47 +829,84 @@ export function WithdrawalCenterPage({
           </div>
         </div>
 
+        <div className="grid sm:grid-cols-2 gap-3 pt-1">
+          <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              Super Admin Approval: Pending
+            </div>
+            <p className="text-[11px] text-slate-300 mt-1">
+              Withdrawal access is currently awaiting approval from ORBITINVEST Administration.
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+              <CalendarClock className="h-4 w-4 shrink-0" />
+              Investment Maturity: Pending
+            </div>
+            <p className="text-[11px] text-slate-300 mt-1">
+              {effectiveMaturityDate ? (
+                <>
+                  Scheduled Maturity Date:{' '}
+                  <span className="font-mono font-semibold text-white">
+                    {effectiveMaturityDate.slice(0, 10)}
+                  </span>
+                </>
+              ) : (
+                'No qualifying investment has reached maturity yet.'
+              )}
+            </p>
+          </div>
+        </div>
+
         <div className="space-y-4 text-sm text-slate-200 leading-relaxed border-y border-[#1E3158] py-5">
           <p>
-            Your investment has not yet reached its scheduled maturity date. Therefore, you are not
-            currently eligible to request a withdrawal.
+            Two requirements must both be satisfied before withdrawal requests are enabled on your
+            account:
           </p>
-          <p>
-            Once your investment period is completed, your account will become eligible for
-            administrative review. Withdrawal access will only be granted after approval by
-            ORBITINVEST Administration.
-          </p>
+          <ul className="list-disc pl-5 space-y-2 text-slate-200">
+            <li>
+              <strong>Investment Maturity:</strong> Your investment has not yet reached its
+              scheduled maturity date
+              {effectiveMaturityDate ? ` (${effectiveMaturityDate.slice(0, 10)})` : ''}.
+            </li>
+            <li>
+              <strong>Super Admin Approval:</strong> Your account is awaiting withdrawal access
+              approval from ORBITINVEST Administration.
+            </li>
+          </ul>
           <p>Thank you for your patience.</p>
           <p className="font-semibold text-amber-300">ORBITINVEST Investor Relations</p>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          {localGate.nextMaturityAt ? (
+          {effectiveMaturityDate ? (
             <span className="text-xs text-slate-400">
               Next Scheduled Maturity:{' '}
               <span className="font-mono text-slate-200">
-                {localGate.nextMaturityAt.slice(0, 10)}
+                {effectiveMaturityDate.slice(0, 10)}
               </span>
             </span>
           ) : (
             <span className="text-xs text-slate-400">
-              Eligibility is checked automatically against your investment schedule.
+              Eligibility is synchronized automatically with your account and investment schedule.
             </span>
           )}
           <button
             type="button"
-            onClick={() => void loadOverview()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-amber-400 text-xs font-semibold text-slate-200 cursor-pointer"
+            disabled={refreshing}
+            onClick={() => void handleCheckStatusAgain()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-amber-400 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
-            Check Status Again
+            <RefreshCw className={`h-3.5 w-3.5 text-amber-400 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Checking...' : 'Check Status Again'}
           </button>
         </div>
       </section>
     );
   }
 
-  if (effectiveGateStatus === 'awaiting_admin_approval') {
+  if (effectiveEligibilityStatus === 'matured_awaiting_admin_approval') {
     return (
       <section
         aria-label="Awaiting Withdrawal Approval"
@@ -578,31 +926,53 @@ export function WithdrawalCenterPage({
           </div>
         </div>
 
+        <div className="grid sm:grid-cols-2 gap-3 pt-1">
+          <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Investment Maturity: Completed
+            </div>
+            <p className="text-[11px] text-slate-300 mt-1">
+              {effectiveMaturedCount} matured investment{effectiveMaturedCount === 1 ? '' : 's'} verified on your account.
+            </p>
+          </div>
+          <div className="rounded-xl border border-sky-400/35 bg-sky-500/10 p-3.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-sky-300">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              Super Admin Approval: Pending
+            </div>
+            <p className="text-[11px] text-slate-300 mt-1">
+              Awaiting withdrawal access authorization from ORBITINVEST Super Admin.
+            </p>
+          </div>
+        </div>
+
         <div className="space-y-4 text-sm text-slate-200 leading-relaxed border-y border-[#1E3158] py-5">
           <p>
-            Your investment period has been completed. Your account is currently awaiting
-            withdrawal authorization from ORBITINVEST Administration.
+            Your investment period has reached maturity. Your account is currently awaiting
+            withdrawal access approval from ORBITINVEST Administration.
           </p>
           <p>
-            You will receive access to the withdrawal section once your withdrawal request
-            eligibility has been reviewed and approved.
+            You will automatically gain access to submit withdrawal requests as soon as Super Admin
+            approves withdrawal access for your account.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-xs text-slate-400">
-            Matured Investment{localGate.maturedInvestments.length === 1 ? '' : 's'} Recorded:{' '}
+            Matured Investment{effectiveMaturedCount === 1 ? '' : 's'} Recorded:{' '}
             <span className="font-mono text-emerald-300 font-semibold">
-              {localGate.maturedInvestments.length}
+              {effectiveMaturedCount}
             </span>
           </span>
           <button
             type="button"
-            onClick={() => void loadOverview()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-sky-400 text-xs font-semibold text-slate-200 cursor-pointer"
+            disabled={refreshing}
+            onClick={() => void handleCheckStatusAgain()}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-sky-400 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className="h-3.5 w-3.5 text-sky-300" />
-            Refresh Authorization Status
+            <RefreshCw className={`h-3.5 w-3.5 text-sky-300 ${refreshing ? 'animate-spin' : ''}`} />
+            {refreshing ? 'Checking...' : 'Check Status Again'}
           </button>
         </div>
       </section>
@@ -619,9 +989,9 @@ export function WithdrawalCenterPage({
       {/* Header Banner */}
       <div className="rounded-xl border border-[#1E3158] bg-gradient-to-r from-[#0B152C] via-[#0E1C3A] to-[#081125] p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/35 text-[11px] font-bold tracking-wider text-amber-300 uppercase mb-2">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-emerald-500/15 border border-emerald-400/35 text-[11px] font-bold tracking-wider text-emerald-300 uppercase mb-2">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Strict Post-Maturity Governance &amp; Super Admin Approval
+            Withdrawal Access Approved &amp; Investment Matured
           </div>
           <h2 data-cms-key="customer.withdraw.title" className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
             {cms.getText('customer.withdraw.title', 'ORBITINVEST WITHDRAWAL CENTER')}
@@ -629,17 +999,18 @@ export function WithdrawalCenterPage({
           <p data-cms-key="customer.withdraw.subtitle" className="text-xs sm:text-sm text-slate-300 mt-1 max-w-2xl">
             {cms.getText(
               'customer.withdraw.subtitle',
-              'Verified treasury payout desk for Bank Wire & Bitcoin withdrawals. Withdrawals unlock strictly after at least one investment reaches maturity and is marked Completed by Super Admin.'
+              'Verified treasury payout desk for Bank Wire & Bitcoin withdrawals. Both Super Admin withdrawal approval and investment maturity have been verified for your account.'
             )}
           </p>
         </div>
         <button
           type="button"
-          onClick={() => void loadOverview()}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#081125] hover:border-amber-400 text-xs font-semibold text-slate-200 cursor-pointer"
+          disabled={refreshing}
+          onClick={() => void handleCheckStatusAgain()}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#24385E] bg-[#081125] hover:border-amber-400 text-xs font-semibold text-slate-200 cursor-pointer disabled:opacity-60"
         >
-          <RefreshCw className="h-3.5 w-3.5 text-amber-400" />
-          Refresh Summary
+          <RefreshCw className={`h-3.5 w-3.5 text-amber-400 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing...' : 'Refresh Summary'}
         </button>
       </div>
 

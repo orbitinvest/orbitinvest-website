@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   LayoutDashboard,
   Briefcase,
@@ -33,13 +33,15 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import {
   BankDepositAccount,
   CombinedAllocationPresetRecord,
   CryptoDepositNetwork,
   CustomerMetrics,
+  CustomerNotificationPreferences,
   CustomerPortfolioDetail,
+  CustomerRewardTier,
   CustomerSupportTicketRecord,
   CustomerUser,
   DepositCenterCustomerPayload,
@@ -48,6 +50,7 @@ import {
   IntelligencePayload,
   InvestmentPlan,
   LanguageCode,
+  NotificationActionTab,
   NotificationRecord,
   PaymentMethod,
   PlatformSettings,
@@ -67,10 +70,17 @@ import {
   fetchCustomerDepositCenter,
   fetchCustomerDepositReceiptDataUrl,
   fetchCustomerWithdrawalOverview,
-  markCustomerNotificationRead,
+  readDocFresh,
   submitCustomerOrderRequest,
   submitSupportTicketToFirestore,
+  timestampToIso,
 } from '../lib/firestoreFinancials';
+import {
+  markAllNotificationsReadInFirestore,
+  markNotificationReadInFirestore,
+  subscribeToCustomerNotifications,
+  triggerBrowserPushNotification,
+} from '../lib/notificationService';
 import {
   ExtendedTrustPremiumOverview,
   fetchCustomerTrustPremiumOverview,
@@ -84,6 +94,8 @@ import {
 import { useCms } from '../lib/cmsContext';
 import { CmsAnnouncementBanner, CmsCustomSectionBlock } from './CmsBlocks';
 import { LanguageDropdown } from './LanguageDropdown';
+import { PhoneCountryInput } from './PhoneCountryInput';
+import { isValidInternationalPhone, parseInternationalPhone } from '../lib/countryCodes';
 import {
   OrbitInvestWordmark,
   SafeAssetImage,
@@ -98,6 +110,7 @@ import { DailyCheckInWidget } from './DailyCheckInWidget';
 import { TrustPremiumPage } from './TrustPremiumPage';
 import { WithdrawalCenterPage } from './WithdrawalCenterPage';
 import { CustomerDepositCenter } from './CustomerDepositCenter';
+import { NotificationBellDrawer } from './NotificationBellDrawer';
 import {
   TrustTierEmblem,
   formatTrustStatusLabel,
@@ -206,6 +219,7 @@ export function CustomerDashboard({
   const [tab, setTab] = useState<CustomerTab>(queuedPlan ? 'deposit' : 'dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const notifPrefsRef = useRef<CustomerNotificationPreferences | null>(null);
 
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -314,7 +328,7 @@ export function CustomerDashboard({
                   },
                 }) as IntelligencePayload
             ),
-        getDoc(doc(db, 'users', firebaseUser.uid)).catch(() => null),
+        readDocFresh(doc(db, 'users', firebaseUser.uid)).catch(() => null),
       ]);
 
       let userDocSnap = userSnapFirst;
@@ -324,7 +338,7 @@ export function CustomerDashboard({
           fullName: initialUserProfile?.fullName || firebaseUser.displayName || undefined,
           phone: initialUserProfile?.phone || firebaseUser.phoneNumber || undefined,
         });
-        userDocSnap = await getDoc(doc(db, 'users', firebaseUser.uid)).catch(() => null);
+        userDocSnap = await readDocFresh(doc(db, 'users', firebaseUser.uid)).catch(() => null);
       }
 
       const rawUser = userDocSnap?.exists() ? userDocSnap.data() : null;
@@ -351,8 +365,17 @@ export function CustomerDashboard({
           initialUserProfile?.preferredLanguage ||
           'en') as LanguageCode,
         withdrawalAccessApproved: rawUser?.withdrawalAccessApproved === true,
+        withdrawalApprovedAt:
+          rawUser?.withdrawalAccessApproved === true && rawUser?.withdrawalAccessUpdatedAt
+            ? timestampToIso(rawUser.withdrawalAccessUpdatedAt)
+            : null,
+        withdrawalApprovedBy:
+          rawUser?.withdrawalAccessApproved === true &&
+          typeof rawUser?.withdrawalAccessUpdatedBy === 'string'
+            ? rawUser.withdrawalAccessUpdatedBy
+            : null,
         withdrawalAccessUpdatedAt: rawUser?.withdrawalAccessUpdatedAt
-          ? String(rawUser.withdrawalAccessUpdatedAt)
+          ? timestampToIso(rawUser.withdrawalAccessUpdatedAt)
           : null,
         withdrawalAccessUpdatedBy:
           typeof rawUser?.withdrawalAccessUpdatedBy === 'string'
@@ -360,9 +383,9 @@ export function CustomerDashboard({
             : null,
         withdrawalAccessNote:
           typeof rawUser?.withdrawalAccessNote === 'string' ? rawUser.withdrawalAccessNote : null,
-        createdAt: String(
-          rawUser?.createdAt || initialUserProfile?.createdAt || new Date().toISOString()
-        ),
+        createdAt: rawUser?.createdAt
+          ? timestampToIso(rawUser.createdAt)
+          : String(initialUserProfile?.createdAt || new Date().toISOString()),
       };
 
       const plans = propPlans && propPlans.length > 0 ? propPlans : bootstrapState?.plans || [];
@@ -468,6 +491,156 @@ export function CustomerDashboard({
     loadDashboard();
   }, [loadDashboard]);
 
+  // Real-time authoritative sync for users/{uid} so Super Admin withdrawal approval / revocation
+  // propagates immediately without requiring customer logout/login.
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data();
+        const approved = raw?.withdrawalAccessApproved === true;
+        const updatedAtIso = raw?.withdrawalAccessUpdatedAt
+          ? timestampToIso(raw.withdrawalAccessUpdatedAt)
+          : null;
+        const updatedBy =
+          typeof raw?.withdrawalAccessUpdatedBy === 'string'
+            ? raw.withdrawalAccessUpdatedBy
+            : null;
+        const accessNote =
+          typeof raw?.withdrawalAccessNote === 'string' ? raw.withdrawalAccessNote : null;
+        const nextStatus: 'active' | 'suspended' =
+          raw?.status === 'suspended' ? 'suspended' : 'active';
+
+        setData((prev) => {
+          if (!prev) return prev;
+          if (
+            prev.user.withdrawalAccessApproved === approved &&
+            prev.user.withdrawalAccessUpdatedAt === updatedAtIso &&
+            prev.user.withdrawalAccessUpdatedBy === updatedBy &&
+            prev.user.withdrawalAccessNote === accessNote &&
+            prev.user.status === nextStatus
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            user: {
+              ...prev.user,
+              status: nextStatus,
+              withdrawalAccessApproved: approved,
+              withdrawalApprovedAt: approved ? updatedAtIso : null,
+              withdrawalApprovedBy: approved ? updatedBy : null,
+              withdrawalAccessUpdatedAt: updatedAtIso,
+              withdrawalAccessUpdatedBy: updatedBy,
+              withdrawalAccessNote: accessNote,
+            },
+          };
+        });
+      },
+      (err) => {
+        console.warn('Live user profile listener warning:', err.message);
+      }
+    );
+    return () => unsubscribe();
+  }, [firebaseUser?.uid]);
+
+  // Real-time authoritative sync for customerRewardsConfig/default & trustPremiumMemberships/{uid}
+  // so Super Admin tier changes or tier-reward configuration updates propagate automatically.
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    let initialConfigFired = false;
+    let initialMembershipFired = false;
+    let isMounted = true;
+
+    const refreshTrustOverview = () => {
+      fetchCustomerTrustPremiumOverview(uid)
+        .then((nextOverview) => {
+          if (isMounted) {
+            setData((prev) => (prev ? { ...prev, trustPremium: nextOverview } : prev));
+          }
+        })
+        .catch(() => {
+          // Non-fatal background refresh
+        });
+    };
+
+    const unsubConfig = onSnapshot(
+      doc(db, 'customerRewardsConfig', 'default'),
+      () => {
+        if (!initialConfigFired) {
+          initialConfigFired = true;
+          return;
+        }
+        refreshTrustOverview();
+      },
+      (err) => {
+        console.warn('Live customerRewardsConfig listener warning:', err.message);
+      },
+    );
+
+    const unsubMembership = onSnapshot(
+      doc(db, 'trustPremiumMemberships', uid),
+      () => {
+        if (!initialMembershipFired) {
+          initialMembershipFired = true;
+          return;
+        }
+        refreshTrustOverview();
+      },
+      (err) => {
+        console.warn('Live trustPremiumMemberships listener warning:', err.message);
+      },
+    );
+
+    return () => {
+      isMounted = false;
+      unsubConfig();
+      unsubMembership();
+    };
+  }, [firebaseUser?.uid]);
+
+  const activeCustomerRewardTier: CustomerRewardTier = useMemo(() => {
+    const rawTier = data?.trustPremium?.membership?.current_tier;
+    if (rawTier === 'BRONZE' || rawTier === 'SILVER' || rawTier === 'GOLD') {
+      return rawTier;
+    }
+    return 'REGULAR';
+  }, [data?.trustPremium?.membership?.current_tier]);
+
+  // Real-time Firestore notification stream (personal + targeted platform announcements + legacy bridge)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    let isMounted = true;
+
+    const unsubscribe = subscribeToCustomerNotifications({
+      uid,
+      customerTier: activeCustomerRewardTier,
+      onUpdate: (liveNotifications) => {
+        if (!isMounted) return;
+        setData((prev) => (prev ? { ...prev, notifications: liveNotifications } : prev));
+      },
+      onNewUnread: (newItem) => {
+        if (!isMounted) return;
+        if (notifPrefsRef.current?.pushEnabled) {
+          triggerBrowserPushNotification(newItem);
+        }
+      },
+      onError: (err) => {
+        console.warn('Live notifications listener warning:', err.message);
+      },
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, [firebaseUser?.uid, activeCustomerRewardTier]);
+
   useEffect(() => {
     if (queuedPlan) {
       setSelectedPlan(queuedPlan.planCode);
@@ -476,6 +649,62 @@ export function CustomerDashboard({
       onClearQueuedPlan();
     }
   }, [queuedPlan, onClearQueuedPlan]);
+
+  const [profileFullName, setProfileFullName] = useState(initialUserProfile?.fullName || '');
+  const [profilePhone, setProfilePhone] = useState(initialUserProfile?.phone || '');
+  const [profileCountryCode, setProfileCountryCode] = useState<string>(
+    () => parseInternationalPhone(initialUserProfile?.phone || '').country.code
+  );
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileErr, setProfileErr] = useState('');
+
+  useEffect(() => {
+    if (!data?.user) return;
+    setProfileFullName(data.user.fullName || '');
+    setProfilePhone(data.user.phone || '');
+    setProfileCountryCode(parseInternationalPhone(data.user.phone || '').country.code);
+  }, [data?.user?.fullName, data?.user?.phone]);
+
+  const handleSaveProfileDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileErr('');
+    const nextName = profileFullName.trim();
+    const nextPhone = profilePhone.trim();
+    if (nextName.length < 2) {
+      setProfileErr('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (nextPhone && !isValidInternationalPhone(nextPhone)) {
+      setProfileErr('Please enter a valid international phone number with country dialing code.');
+      return;
+    }
+    setProfileSaving(true);
+    try {
+      await syncVerifiedUserProfileToFirestore({
+        firebaseUser,
+        fullName: nextName,
+        phone: nextPhone || undefined,
+      });
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              user: {
+                ...prev.user,
+                fullName: nextName,
+                phone: nextPhone || prev.user.phone,
+              },
+            }
+          : prev
+      );
+      setPrefSavedMsg('Profile & international contact settings saved.');
+      setTimeout(() => setPrefSavedMsg(''), 3000);
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Unable to save profile changes.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   const handleLanguageChange = async (lang: LanguageCode) => {
     setLanguage(lang, { skipRemoteSync: true });
@@ -513,41 +742,51 @@ export function CustomerDashboard({
   };
 
   const handleMarkNotificationRead = async (notif: NotificationRecord) => {
-    const docId = (notif as NotificationRecord & { docId?: string }).docId;
-    if (docId) {
-      await markCustomerNotificationRead(docId).catch(() => {});
-    }
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            notifications: prev.notifications.map((n) => (n.id === notif.id ? { ...n, is_read: 1 } : n)),
-          }
-        : prev
-    );
-  };
-
-  const handleMarkAllNotificationsRead = async () => {
-    if (!data) return;
-    const unreadPersonal = data.notifications.filter((n) => n.user_id !== null && n.is_read === 0);
-    if (unreadPersonal.length === 0) return;
-    await Promise.all(
-      unreadPersonal.map((n) => {
-        const docId = (n as NotificationRecord & { docId?: string }).docId;
-        return docId ? markCustomerNotificationRead(docId).catch(() => {}) : Promise.resolve();
-      })
-    );
+    await markNotificationReadInFirestore(notif).catch(() => {});
+    const nowIso = new Date().toISOString();
     setData((prev) =>
       prev
         ? {
             ...prev,
             notifications: prev.notifications.map((n) =>
-              n.user_id !== null ? { ...n, is_read: 1 } : n
+              (n.docId && notif.docId ? n.docId === notif.docId : n.id === notif.id)
+                ? { ...n, is_read: 1, read_at: nowIso }
+                : n,
             ),
           }
-        : prev
+        : prev,
     );
   };
+
+  const handleMarkAllNotificationsRead = async () => {
+    if (!data) return;
+    await markAllNotificationsReadInFirestore(data.notifications).catch(() => {});
+    const nowIso = new Date().toISOString();
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            notifications: prev.notifications.map((n) =>
+              !n.is_broadcast ? { ...n, is_read: 1, read_at: n.read_at || nowIso } : n,
+            ),
+          }
+        : prev,
+    );
+  };
+
+  const handleNavigateFromNotification = useCallback((actionTab: NotificationActionTab) => {
+    const tabMap: Record<NotificationActionTab, CustomerTab> = {
+      overview: 'dashboard',
+      deposit: 'deposit',
+      withdrawals: 'withdraw',
+      investments: 'investments',
+      transactions: 'transactions',
+      trust_premium: 'trust_premium',
+      support: 'support',
+    };
+    setTab(tabMap[actionTab] || 'dashboard');
+    setNotifDrawerOpen(false);
+  }, []);
 
   useEffect(() => {
     if (!notifDrawerOpen) return;
@@ -839,7 +1078,7 @@ export function CustomerDashboard({
     const grandTotal = totals.tesla + totals.spacex + totals.combined + totals.strategy;
     return [
       { key: 'tesla', label: 'Tesla (TSLA)', value: totals.tesla, color: '#38BDF8', pct: grandTotal ? (totals.tesla / grandTotal) * 100 : 0 },
-      { key: 'spacex', label: 'SpaceX (Private)', value: totals.spacex, color: '#EF4444', pct: grandTotal ? (totals.spacex / grandTotal) * 100 : 0 },
+      { key: 'spacex', label: 'SpaceX (SPCX)', value: totals.spacex, color: '#EF4444', pct: grandTotal ? (totals.spacex / grandTotal) * 100 : 0 },
       { key: 'combined', label: 'Combined (CMBX)', value: totals.combined, color: '#10B981', pct: grandTotal ? (totals.combined / grandTotal) * 100 : 0 },
       { key: 'strategy', label: t('eightStrategiesLabel'), value: totals.strategy, color: '#F59E0B', pct: grandTotal ? (totals.strategy / grandTotal) * 100 : 0 },
     ];
@@ -847,8 +1086,13 @@ export function CustomerDashboard({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#060D1F] flex items-center justify-center p-6 text-slate-300 text-sm">
-        {t('loadingDashboard')}
+      <div className="min-h-screen bg-[#060D1F] flex flex-col items-center justify-center gap-4 p-6 text-slate-300 text-sm">
+        <OrbitInvestWordmark
+          slotKey="logo_customer_dashboard"
+          companyName={settings.company_name || 'ORBITINVEST'}
+          size="xl"
+        />
+        <span>{t('loadingDashboard')}</span>
       </div>
     );
   }
@@ -879,7 +1123,7 @@ export function CustomerDashboard({
         p.category_group === 'strategy'
     )
     .sort((a, b) => a.sort_order - b.sort_order);
-  const unreadCount = data.notifications.filter((n) => n.user_id !== null && n.is_read === 0).length;
+  const unreadCount = data.notifications.filter((n) => !n.is_broadcast && n.is_read === 0).length;
   const availableWithdrawBalance =
     data.metrics.withdrawableCash ??
     Math.max(0, (data.metrics.availableCash ?? 0) - data.metrics.pendingWithdrawals);
@@ -953,10 +1197,10 @@ export function CustomerDashboard({
           >
             <OrbitInvestWordmark
               slotKey="logo_customer_dashboard"
-              logoFilename={settings.logo_filename}
               companyName={brandName}
               subtitle={brandTagline}
               showSubtitle={brandTagline.trim().length > 0}
+              size="lg"
             />
           </button>
         </div>
@@ -1071,6 +1315,19 @@ export function CustomerDashboard({
               className="lg:hidden h-10 w-10 rounded-lg border border-[#24385E] inline-flex items-center justify-center text-slate-200 cursor-pointer"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="lg:hidden shrink-0 cursor-pointer"
+              aria-label={brandName}
+            >
+              <OrbitInvestWordmark
+                slotKey="logo_customer_dashboard"
+                companyName={brandName}
+                size="sm"
+              />
             </button>
 
             <div className="min-w-0">
@@ -1871,6 +2128,7 @@ export function CustomerDashboard({
                   customerSubscriptions={data.portfolioDetail?.strategySubscriptions || []}
                   customerInvestments={data.investments || []}
                   onSelectInvest={(planCode, amount) => {
+                    onClearQueuedPlan?.();
                     setSelectedPlan(planCode);
                     setDepositAmount(String(amount));
                     setTab('deposit');
@@ -1897,10 +2155,13 @@ export function CustomerDashboard({
                 plans={sortedPlans}
                 combinedPresets={data.combinedPresets || data.intelligence?.combinedPresets}
                 strategyProfiles={data.strategyProfiles || data.intelligence?.strategyProfiles}
+                strategyMarkets={liveIntelligence?.strategyMarkets || data.intelligence?.strategyMarkets}
                 onSelectInvest={(planCode, amount) => {
+                  onClearQueuedPlan?.();
                   setSelectedPlan(planCode);
                   setDepositAmount(String(amount));
                   setTab('deposit');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               />
 
@@ -2032,7 +2293,7 @@ export function CustomerDashboard({
                         disabled={orderSubmitting}
                         className="w-full py-2.5 px-5 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 text-[#060D1F] font-bold cursor-pointer disabled:opacity-50"
                       >
-                        {orderSubmitting ? 'Submitting Order...' : `Submit ${singleCompany === 'tesla' ? 'TSLA' : 'SpaceX'} Order`}
+                        {orderSubmitting ? 'Submitting Order...' : `Submit ${singleCompany === 'tesla' ? 'TSLA' : 'SPCX'} Order`}
                       </button>
                     </div>
                   </form>
@@ -2695,11 +2956,13 @@ export function CustomerDashboard({
                 customerSubscriptions={data.portfolioDetail?.strategySubscriptions || []}
                 customerInvestments={data.investments || []}
                 onSelectStrategyForAction={(strategyCode) => {
+                  onClearQueuedPlan?.();
                   setSelectedPlan(strategyCode);
                   setTab('deposit');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onSelectInvest={(planCode, amount) => {
+                  onClearQueuedPlan?.();
                   setSelectedPlan(planCode);
                   setDepositAmount(String(amount));
                   setTab('deposit');
@@ -2777,28 +3040,63 @@ export function CustomerDashboard({
                 <LanguageDropdown value={language} onChange={handleLanguageChange} variant="dark" />
               </div>
 
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[#1E3158] text-xs">
-                <div>
-                  <dt className="text-slate-400">{t('fullNameLabel')}</dt>
-                  <dd className="text-white font-semibold mt-1">{data.user.fullName}</dd>
+              <form
+                onSubmit={handleSaveProfileDetails}
+                className="space-y-4 pt-4 border-t border-[#1E3158]"
+              >
+                {profileErr && (
+                  <div className="p-3 rounded-lg bg-red-950/50 border border-red-500/40 text-xs text-red-200">
+                    {profileErr}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="block text-slate-400 mb-1">{t('fullNameLabel')}</label>
+                    <input
+                      type="text"
+                      required
+                      value={profileFullName}
+                      onChange={(e) => setProfileFullName(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-[#24385E] bg-[#060D1F] text-sm text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">{t('emailAddressLabel')}</label>
+                    <div className="px-3 py-2.5 rounded-lg border border-[#1E3158] bg-[#081125] text-sm text-slate-300 font-medium truncate">
+                      {data.user.email}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <dt className="text-slate-400">{t('emailAddressLabel')}</dt>
-                  <dd className="text-white font-semibold mt-1">{data.user.email}</dd>
+
+                <div className="text-xs">
+                  <label className="block text-slate-400 mb-1">{t('phoneEncryptedLabel')}</label>
+                  <PhoneCountryInput
+                    value={profilePhone}
+                    onChange={setProfilePhone}
+                    countryCode={profileCountryCode}
+                    onCountryChange={setProfileCountryCode}
+                  />
                 </div>
-                <div>
-                  <dt className="text-slate-400">{t('phoneEncryptedLabel')}</dt>
-                  <dd className="font-mono text-white mt-1">{data.user.phone}</dd>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="text-xs">
+                    <span className="text-slate-400">{t('verificationStatusLabel')}: </span>
+                    <span className="text-emerald-300 font-semibold">
+                      {data.user.emailVerified
+                        ? t('verifiedInvestorAccount')
+                        : t('pendingVerificationLabel')}
+                    </span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={profileSaving}
+                    className="min-h-[40px] px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-[#060D1F] text-xs font-bold cursor-pointer"
+                  >
+                    {profileSaving ? 'Saving...' : 'Save Contact Details'}
+                  </button>
                 </div>
-                <div>
-                  <dt className="text-slate-400">{t('verificationStatusLabel')}</dt>
-                  <dd className="text-emerald-300 font-semibold mt-1">
-                    {data.user.emailVerified
-                      ? t('verifiedInvestorAccount')
-                      : t('pendingVerificationLabel')}
-                  </dd>
-                </div>
-              </dl>
+              </form>
 
               {data.trustPremium && (() => {
                 const tp = data.trustPremium;
@@ -2858,14 +3156,6 @@ export function CustomerDashboard({
                   <div>
                     <dt className="text-slate-400">{t('supportPhoneLabel')}</dt>
                     <dd className="font-mono text-white mt-0.5">{settings.support_phone}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-400">{t('supportHoursLabel')}</dt>
-                    <dd className="text-white mt-0.5">{settings.support_hours}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-400">{t('hqLabel')}</dt>
-                    <dd className="text-slate-300 mt-0.5">{settings.office_address}</dd>
                   </div>
                 </dl>
               </div>
@@ -3024,143 +3314,20 @@ export function CustomerDashboard({
         </main>
       </div>
 
-      {/* Notifications Overlay Panel (rendered outside header so it is never clipped) */}
-      {notifDrawerOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-[#060D1F]/75 backdrop-blur-sm flex items-start sm:items-center justify-center sm:justify-end p-3 sm:p-5"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('notificationsTitle')}
-          onClick={() => setNotifDrawerOpen(false)}
-        >
-          <div
-            className="w-full max-w-md sm:max-w-lg max-h-[85vh] flex flex-col rounded-2xl border border-[#24385E] bg-[#0B152C] shadow-2xl overflow-hidden mt-12 sm:mt-0"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 bg-[#081125] border-b border-[#1E3158] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="h-8 w-8 rounded-lg bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
-                  <Bell className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-white truncate">
-                    {t('notificationsTitle')}
-                  </h2>
-                  <p className="text-[11px] text-slate-400">
-                    {unreadCount > 0
-                      ? `${unreadCount} unread`
-                      : `${data.notifications.length} total`}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {unreadCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleMarkAllNotificationsRead}
-                    className="px-2.5 py-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-semibold text-emerald-300 transition-colors cursor-pointer"
-                  >
-                    Mark all read
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Close notifications"
-                  onClick={() => setNotifDrawerOpen(false)}
-                  className="h-8 w-8 rounded-lg border border-[#24385E] bg-[#0B152C] hover:border-amber-400/60 inline-flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto divide-y divide-[#162647]">
-              {data.notifications.length === 0 ? (
-                <div className="p-8 text-center space-y-2">
-                  <div className="h-10 w-10 mx-auto rounded-full bg-[#081125] border border-[#1E3158] flex items-center justify-center text-slate-400">
-                    <Bell className="h-5 w-5" />
-                  </div>
-                  <p className="text-xs text-slate-400">{t('noNotifications')}</p>
-                </div>
-              ) : (
-                data.notifications.map((n) => {
-                  const alreadyMatchesLang = n.target_language === language;
-                  const isUnread = n.user_id !== null && n.is_read === 0;
-                  const severityAccent =
-                    n.severity === 'success'
-                      ? 'border-l-emerald-400'
-                      : n.severity === 'warning'
-                        ? 'border-l-amber-400'
-                        : n.severity === 'error'
-                          ? 'border-l-red-400'
-                          : 'border-l-sky-400';
-                  const titleColor =
-                    n.severity === 'success'
-                      ? 'text-emerald-300'
-                      : n.severity === 'error'
-                        ? 'text-red-300'
-                        : 'text-amber-300';
-
-                  return (
-                    <div
-                      key={(n as NotificationRecord & { docId?: string }).docId || n.id}
-                      className={`p-4 border-l-2 ${severityAccent} ${
-                        isUnread ? 'bg-[#101F3F]/75' : 'bg-transparent'
-                      } space-y-2`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            {isUnread && (
-                              <span
-                                className="h-2 w-2 rounded-full bg-amber-400 shrink-0"
-                                aria-label="Unread"
-                              />
-                            )}
-                            <span className={`text-xs sm:text-sm font-bold ${titleColor} break-words`}>
-                              {alreadyMatchesLang ? (
-                                n.title
-                              ) : (
-                                <AutoTranslate text={n.original_title || n.title} context="notification" />
-                              )}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                            {n.created_at && <span>{formatDateTime(n.created_at)}</span>}
-                            {n.is_broadcast && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#081125] border border-[#24385E] text-[10px] font-medium text-slate-300">
-                                Platform Notice
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {isUnread && (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkNotificationRead(n)}
-                            className="shrink-0 px-2.5 py-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-semibold text-emerald-300 cursor-pointer"
-                          >
-                            {t('markRead')}
-                          </button>
-                        )}
-                      </div>
-
-                      <p className="text-xs sm:text-[13px] text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
-                        {alreadyMatchesLang ? (
-                          n.message
-                        ) : (
-                          <AutoTranslate text={n.original_message || n.message} context="notification" />
-                        )}
-                      </p>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Centralized Real-Time Notification Bell Drawer (All / Unread / Financial / Security + Details + Preferences) */}
+      <NotificationBellDrawer
+        open={notifDrawerOpen}
+        uid={firebaseUser.uid}
+        language={language}
+        notifications={data.notifications}
+        onClose={() => setNotifDrawerOpen(false)}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+        onNavigateTab={handleNavigateFromNotification}
+        onPreferencesChange={(prefs) => {
+          notifPrefsRef.current = prefs;
+        }}
+      />
 
       {/* Receipt Preview Modal */}
       {receiptPreview && (

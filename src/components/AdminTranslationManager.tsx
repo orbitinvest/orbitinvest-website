@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { LanguageCode } from '../types';
-import { getLanguageDisplayLabel, SUPPORTED_LANGUAGES } from '../lib/i18n';
+import { getLanguageDisplayLabel, getLanguageOption, SUPPORTED_LANGUAGES } from '../lib/i18n';
 import {
   CustomerEmailTypeClient,
   DEFAULT_LANGUAGE_SETTINGS,
@@ -347,14 +347,29 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
                 Enable or disable languages shown in website, dashboard, and auth language selectors.
               </p>
             </div>
-            {!isSuperAdmin && (
+            {isSuperAdmin ? (
+              settings.enabledLanguages.length < SUPPORTED_LANGUAGES.length && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      enabledLanguages: SUPPORTED_LANGUAGES.map((l) => l.code),
+                    }))
+                  }
+                  className="rounded-md border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] text-emerald-300 font-semibold cursor-pointer"
+                >
+                  Enable All {SUPPORTED_LANGUAGES.length}
+                </button>
+              )
+            ) : (
               <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300 font-semibold">
                 Super Admin Read-Only Mode
               </span>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div data-no-translate="true" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {SUPPORTED_LANGUAGES.map((lang) => {
               const enabled = settings.enabledLanguages.includes(lang.code);
               const isBaseline = lang.code === 'en';
@@ -488,7 +503,7 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
               <Sparkles className="h-4 w-4 text-amber-400" /> Live Translation &amp; Email Verification Workbench
             </h3>
             <p className="text-slate-400 mt-0.5">
-              Verify financial-entity protection ($ amounts, percentages, dates, OTP codes, and reference IDs) and inspect localized customer emails including Arabic RTL.
+              Verify financial-entity protection ($ amounts, percentages, dates, OTP codes, and reference IDs) and inspect localized customer emails including Arabic, Persian, Hebrew &amp; Urdu RTL.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -560,7 +575,7 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
             </div>
 
             {testResult && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div data-no-translate="true" className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-[#1E3158] bg-[#060D1F] p-4 space-y-1.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Original Message (en)
@@ -592,7 +607,7 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
                     </div>
                   </div>
                   <p
-                    dir={testTargetLang === 'ar' ? 'rtl' : 'ltr'}
+                    dir={getLanguageOption(testTargetLang).rtl ? 'rtl' : 'ltr'}
                     className="text-white leading-relaxed whitespace-pre-wrap"
                   >
                     {testResult.translatedText}
@@ -649,7 +664,7 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
             </div>
 
             {emailPreview && (
-              <div className="space-y-3">
+              <div data-no-translate="true" className="space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="rounded-xl border border-[#1E3158] bg-[#060D1F] p-3.5 space-y-1">
                     <div className="text-[10px] font-bold uppercase text-slate-400">
@@ -801,7 +816,7 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div data-no-translate="true" className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="rounded-lg border border-[#1E3158] bg-[#0B152C] p-3 space-y-1">
                     <div className="text-[10px] font-bold uppercase text-slate-400">
                       Original ({entry.sourceLanguage})
@@ -819,14 +834,14 @@ export const AdminTranslationManager: React.FC<AdminTranslationManagerProps> = (
                     </div>
                     {entry.translatedSubject && (
                       <div
-                        dir={entry.targetLanguage === 'ar' ? 'rtl' : 'ltr'}
+                        dir={getLanguageOption(entry.targetLanguage).rtl ? 'rtl' : 'ltr'}
                         className="font-semibold text-white"
                       >
                         {entry.translatedSubject}
                       </div>
                     )}
                     <p
-                      dir={entry.targetLanguage === 'ar' ? 'rtl' : 'ltr'}
+                      dir={getLanguageOption(entry.targetLanguage).rtl ? 'rtl' : 'ltr'}
                       className="text-emerald-100 leading-relaxed whitespace-pre-wrap"
                     >
                       {entry.translatedText}

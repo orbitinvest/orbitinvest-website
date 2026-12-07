@@ -117,7 +117,7 @@ export function AdminMarketIntelligenceManager({
       const idToken = await getFirebaseIdToken(true);
       await apiRequest('/api/public/market/sync', { method: 'POST', token: idToken || undefined });
       await loadFeedStatus();
-      setStatusMessage('Twelve Data live market feeds (TSLA & SPCX) synchronized successfully.');
+      setStatusMessage('Market feeds (NASDAQ: TSLA & NASDAQ: SPCX) synchronized successfully.');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Market feed sync failed.');
     } finally {
@@ -183,7 +183,7 @@ export function AdminMarketIntelligenceManager({
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            Configure Tesla (TSLA), SpaceX (SPCX), and Combined stock charts, manage investor photos/logos, customize all 8 investment strategy descriptions, and monitor Twelve Data API health.
+            Configure Tesla (NASDAQ: TSLA), SpaceX (NASDAQ: SPCX · Nasdaq-100), and Combined comparison charts, manage investor photos/logos, customize all 8 investment strategy descriptions, and monitor Twelve Data API health.
           </p>
         </div>
 
@@ -381,7 +381,7 @@ export function AdminMarketIntelligenceManager({
               {(
                 [
                   { key: 'showTeslaChart', label: 'A. Tesla Live Stock Chart (NASDAQ: TSLA)' },
-                  { key: 'showSpacexChart', label: 'B. SpaceX Live Stock Chart (NASDAQ: SPCX)' },
+                  { key: 'showSpacexChart', label: 'B. SpaceX Live Stock Chart (NASDAQ: SPCX · Nasdaq-100)' },
                   { key: 'showCombinedChart', label: 'C. Combined Tesla & SpaceX Comparison Chart' },
                   { key: 'showInvestorsSection', label: 'Major Investors & Shareholders Directory' },
                   { key: 'showStrategiesSection', label: '8 Large Investment Strategy Charts' },
@@ -694,8 +694,7 @@ export function AdminMarketIntelligenceManager({
                   Feed Mode: {feedStatus.spacex.dataMode}
                 </span>
                 <span className="text-slate-500 block">
-                  IPO: {feedStatus.spacex.ipoDate || '2026-06-12'} ($
-                  {feedStatus.spacex.ipoPrice ?? 135})
+                  IPO: 2026-06-12 ($135.00 · Nasdaq-100)
                 </span>
                 <span className="text-slate-500 block">
                   Series bars: {feedStatus.spacex.seriesPoints}

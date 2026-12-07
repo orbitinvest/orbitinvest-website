@@ -9,12 +9,9 @@ import {
   Clock,
   Coins,
   Copy,
-  Eye,
   FileCheck2,
-  History,
   Landmark,
   QrCode,
-  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Upload,
@@ -30,7 +27,7 @@ import {
   InvestmentPlan,
   PaymentMethod,
 } from '../types';
-import { formatCurrency, formatDateTime } from '../lib/api';
+import { formatCurrency } from '../lib/api';
 import { fetchCustomerDepositCenter, submitCustomerDeposit } from '../lib/firestoreFinancials';
 import { CryptoNetworkCodePure } from '../lib/orbitMath';
 import { getLocalizedPlanCopy, useI18n } from '../lib/i18n';
@@ -52,29 +49,6 @@ interface CustomerDepositCenterProps {
 }
 
 type SelectedMethodType = 'bank_transfer' | 'bitcoin' | 'usdt';
-
-const LIFECYCLE_LABELS: Record<string, { label: string; cls: string }> = {
-  INITIATED: { label: 'Initiated', cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
-  AWAITING_PAYMENT: { label: 'Awaiting Payment', cls: 'text-amber-300 border-amber-400/50 bg-amber-500/10' },
-  PAYMENT_SUBMITTED: { label: 'Payment Submitted', cls: 'text-amber-300 border-amber-400/50 bg-amber-500/10' },
-  PENDING_VERIFICATION: { label: 'Pending Verification', cls: 'text-amber-300 border-amber-400/50 bg-amber-500/10' },
-  PENDING_BLOCKCHAIN_CONFIRMATION: {
-    label: 'Pending Chain Confirmations',
-    cls: 'text-amber-300 border-amber-400/50 bg-amber-500/10',
-  },
-  UNDER_REVIEW: { label: 'Under Compliance Review', cls: 'text-indigo-300 border-indigo-400/50 bg-indigo-500/10' },
-  ADDITIONAL_INFO_REQUIRED: {
-    label: 'Action Required: Info Needed',
-    cls: 'text-orange-300 border-orange-400/60 bg-orange-500/15',
-  },
-  VERIFIED: { label: 'Verified (Pending Credit)', cls: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10' },
-  APPROVED: { label: 'Approved', cls: 'text-emerald-300 border-emerald-400/50 bg-emerald-500/15' },
-  CREDITED: { label: 'Verified & Credited', cls: 'text-emerald-300 border-emerald-400/50 bg-emerald-500/15' },
-  REJECTED: { label: 'Rejected', cls: 'text-red-300 border-red-500/50 bg-red-500/15' },
-  EXPIRED: { label: 'Expired', cls: 'text-slate-300 border-slate-500/50 bg-slate-500/15' },
-  FAILED: { label: 'Failed', cls: 'text-red-300 border-red-500/50 bg-red-500/15' },
-  REVERSED: { label: 'Reversed', cls: 'text-rose-300 border-rose-500/50 bg-rose-500/15' },
-};
 
 function QrBox({ value, caption }: { value: string; caption: string }) {
   const [dataUrl, setDataUrl] = useState<string>('');
@@ -127,7 +101,7 @@ export function CustomerDepositCenter({
   queuedPlan,
   onClearQueuedPlan,
   onRefreshDashboard,
-  onViewReceipt,
+  onViewReceipt: _onViewReceipt,
 }: CustomerDepositCenterProps) {
   const { language, t } = useI18n();
   const cms = useCms();
@@ -154,9 +128,6 @@ export function CustomerDepositCenter({
     methodLabel: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const [activeDepositDetail, setActiveDepositDetail] = useState<DepositRecord | null>(null);
-  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PENDING' | 'CREDITED' | 'REJECTED'>('ALL');
 
   const loadCenter = async () => {
     setLoadingPayload(true);
@@ -388,20 +359,6 @@ export function CustomerDepositCenter({
     }
   };
 
-  const filteredDeposits = useMemo(() => {
-    const list = payload?.deposits || [];
-    if (historyFilter === 'ALL') return list;
-    if (historyFilter === 'CREDITED') {
-      return list.filter((d) => d.status === 'APPROVED' || d.lifecycle_status === 'CREDITED');
-    }
-    if (historyFilter === 'REJECTED') {
-      return list.filter((d) =>
-        ['REJECTED', 'EXPIRED', 'FAILED', 'REVERSED'].includes(String(d.lifecycle_status || d.status))
-      );
-    }
-    return list.filter((d) => d.status === 'PENDING');
-  }, [payload, historyFilter]);
-
   return (
     <div className="space-y-8">
       {/* Branded Header */}
@@ -566,6 +523,24 @@ export function CustomerDepositCenter({
                   </span>
                 )}
               </div>
+              {activePlanObj && numericUsd > 0 && (() => {
+                const grossCents = Math.round(numericUsd * 100);
+                const feeBps = Math.round((activePlanObj.fee_percent || 0) * 100);
+                const feeCents = Math.round((grossCents * feeBps) / 10000);
+                const netCents = Math.max(0, grossCents - feeCents);
+                return (
+                  <div className="mt-2 rounded-lg border border-[#1E3158] bg-[#081125] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300">
+                    <span>
+                      Investment Fee ({activePlanObj.fee_percent.toFixed(2)}%):{' '}
+                      <strong className="text-amber-300">{formatCurrency(feeCents / 100)}</strong>
+                    </span>
+                    <span>
+                      Net Allocated Capital:{' '}
+                      <strong className="text-emerald-300">{formatCurrency(netCents / 100)}</strong>
+                    </span>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Step 3: Payment Method (Only Super Admin Enabled Channels Rendered) */}
@@ -1021,241 +996,6 @@ export function CustomerDepositCenter({
           </div>
         </div>
           )}
-        </div>
-      )}
-
-      {/* Deposit History & Lifecycle Tracking */}
-      <section className="rounded-xl border border-[#1E3158] bg-[#0B152C] overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#1E3158] flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="font-display text-base font-bold text-white">{t('yourDepositsTitle')}</h3>
-            <p className="text-xs text-slate-400">
-              Track lifecycle verification states, respond to additional info requests, and inspect receipts.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(['ALL', 'PENDING', 'CREDITED', 'REJECTED'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setHistoryFilter(f)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
-                  historyFilter === f
-                    ? 'bg-amber-500 text-[#060D1F]'
-                    : 'border border-[#24385E] text-slate-300 hover:border-amber-400'
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={loadCenter}
-              className="p-2 rounded-lg border border-[#24385E] text-slate-300 hover:border-amber-400 cursor-pointer"
-              title="Refresh Deposit History"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {filteredDeposits.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-400">{t('noDepositsYet')}</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-start border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[#1E3158] bg-[#060D1F] text-slate-400">
-                  <th className="py-3 px-4 font-semibold text-start">Deposit Ref / Date</th>
-                  <th className="py-3 px-4 font-semibold text-start">Plan</th>
-                  <th className="py-3 px-4 font-semibold text-start">Method / Network</th>
-                  <th className="py-3 px-4 font-semibold text-start">Payment TXID / Ref</th>
-                  <th className="py-3 px-4 font-semibold text-start">Lifecycle Status</th>
-                  <th className="py-3 px-4 font-semibold text-end">Amount</th>
-                  <th className="py-3 px-4 font-semibold text-end">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#162647]">
-                {filteredDeposits.map((dep) => {
-                  const lc = dep.lifecycle_status || dep.status;
-                  const badge = LIFECYCLE_LABELS[lc] || {
-                    label: lc,
-                    cls: 'text-slate-300 border-slate-500/40 bg-slate-500/10',
-                  };
-                  return (
-                    <tr key={dep.id} className="hover:bg-[#0E1B38]">
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <p className="font-mono font-bold text-white">{dep.deposit_reference || `DEP-${dep.id}`}</p>
-                        <p className="text-[11px] text-slate-400">{formatDateTime(dep.created_at)}</p>
-                      </td>
-                      <td className="py-3 px-4 font-mono font-semibold text-amber-300">{dep.plan_code}</td>
-                      <td className="py-3 px-4 text-slate-200">
-                        <span className="capitalize font-medium">{dep.payment_method.replace('_', ' ')}</span>
-                        {dep.network_code && (
-                          <span className="block text-[10px] font-mono text-slate-400">{dep.network_code}</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-200 max-w-[180px] truncate" title={dep.transaction_ref}>
-                        {dep.transaction_ref}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        {dep.rejection_reason && (
-                          <p className="text-[11px] text-red-300 mt-1 max-w-xs">{dep.rejection_reason}</p>
-                        )}
-                        {dep.lifecycle_status === 'ADDITIONAL_INFO_REQUIRED' && dep.additional_info_request && (
-                          <p className="text-[11px] text-orange-300 mt-1 max-w-xs">
-                            Requested: {dep.additional_info_request}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-end font-mono tabular-nums font-bold text-white">
-                        {formatCurrency(dep.amount)}
-                      </td>
-                      <td className="py-3 px-4 text-end whitespace-nowrap space-x-2">
-                        {dep.status === 'REJECTED' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPlan(dep.plan_code || 'CASH');
-                              setAmountInput(String(dep.amount || 500));
-                              setSelectedMethod(
-                                (dep.payment_method === 'bitcoin' || dep.payment_method === 'usdt'
-                                  ? dep.payment_method
-                                  : 'bank_transfer') as SelectedMethodType
-                              );
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-amber-500 text-[#060D1F] font-bold cursor-pointer"
-                          >
-                            Resubmit Payment
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setActiveDepositDetail(dep)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#24385E] text-slate-200 hover:border-amber-400 cursor-pointer"
-                        >
-                          <History className="h-3.5 w-3.5" />
-                          Details
-                        </button>
-                        {dep.receipt_original_name && dep.receipt_original_name !== 'No Receipt Attached' && (
-                          <button
-                            type="button"
-                            onClick={() => onViewReceipt(dep)}
-                            className="inline-flex items-center gap-1 text-amber-300 hover:text-amber-200 cursor-pointer"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            Receipt
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Deposit Detail / Timeline / Additional Info Modal */}
-      {activeDepositDetail && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-[#24385E] bg-[#0B152C] overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
-            <div className="px-6 py-4 bg-[#081125] border-b border-[#1E3158] flex items-center justify-between">
-              <div>
-                <h4 className="font-display text-base font-bold text-white">
-                  Deposit Audit &amp; Timeline —{' '}
-                  <span className="font-mono text-amber-300">
-                    {activeDepositDetail.deposit_reference || `DEP-${activeDepositDetail.id}`}
-                  </span>
-                </h4>
-                <p className="text-xs text-slate-400">
-                  {formatCurrency(activeDepositDetail.amount)} · {activeDepositDetail.plan_code} ·{' '}
-                  {activeDepositDetail.network_display_name || activeDepositDetail.payment_method}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveDepositDetail(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto space-y-5 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#060D1F] border border-[#1E3158] rounded-lg p-4">
-                <div>
-                  <span className="text-slate-400 block">Transaction Ref / TXID</span>
-                  <span className="font-mono text-white break-all">{activeDepositDetail.transaction_ref}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block">Status</span>
-                  <span className="font-semibold text-amber-300">
-                    {activeDepositDetail.lifecycle_status || activeDepositDetail.status}
-                  </span>
-                </div>
-                {activeDepositDetail.sender_wallet_address && (
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-400 block">Sender Wallet</span>
-                    <span className="font-mono text-slate-200 break-all">
-                      {activeDepositDetail.sender_wallet_address}
-                    </span>
-                  </div>
-                )}
-                {activeDepositDetail.rejection_reason && (
-                  <div className="sm:col-span-2 text-red-300 bg-red-950/30 border border-red-500/30 rounded p-2.5 space-y-2">
-                    <p>
-                      <strong>Rejection Reason:</strong> {activeDepositDetail.rejection_reason}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPlan(activeDepositDetail.plan_code || 'CASH');
-                        setAmountInput(String(activeDepositDetail.amount || 500));
-                        setActiveDepositDetail(null);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="px-3 py-1.5 rounded bg-amber-500 text-[#060D1F] font-bold cursor-pointer"
-                    >
-                      Submit Another Payment
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <h5 className="font-semibold text-white mb-2">Verification Lifecycle Timeline</h5>
-                <div className="space-y-2">
-                  {(activeDepositDetail.statusHistory || []).length === 0 ? (
-                    <p className="text-slate-400">Submitted at {formatDateTime(activeDepositDetail.created_at)}</p>
-                  ) : (
-                    (activeDepositDetail.statusHistory || []).map((h) => (
-                      <div
-                        key={h.id}
-                        className="flex items-start justify-between gap-3 p-2.5 rounded-lg border border-[#1E3158] bg-[#060D1F]"
-                      >
-                        <div>
-                          <p className="font-semibold text-amber-300">{h.new_status}</p>
-                          {h.comment && <p className="text-slate-300 mt-0.5">{h.comment}</p>}
-                          <p className="text-[10px] text-slate-500 mt-0.5">
-                            Actor: {h.actor} ({h.actor_role})
-                          </p>
-                        </div>
-                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                          {formatDateTime(h.created_at)}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       )}
     </div>

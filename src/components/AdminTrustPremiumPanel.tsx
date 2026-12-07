@@ -25,6 +25,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   runTransaction,
   serverTimestamp,
@@ -33,10 +34,15 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  CustomerRewardFrequency,
+  CustomerRewardTier,
+  CustomerRewardType,
+  CustomerRewardsConfigClient,
   DailyShakePrizeConfig,
   MembershipPaymentRecord,
   RewardCreditStatus,
   RewardTransactionRecord,
+  TierRewardClaimRecord,
   TrustStatus,
   TrustTier,
 } from '../types';
@@ -45,6 +51,23 @@ import { db } from '../lib/firebase';
 import { generateSafeFirestoreId, timestampToIso } from '../lib/firestoreFinancials';
 import { centsToDollars, dollarsToCents } from '../lib/orbitMath';
 import { DEFAULT_SHAKE_PRIZES_CLIENT } from '../lib/firestoreTrustPremium';
+import {
+  buildFirestoreNotificationDoc,
+  dispatchNotificationEmailAndLog,
+} from '../lib/notificationService';
+import {
+  DEFAULT_CUSTOMER_REWARDS_CONFIG,
+  buildTierRewardClaimId,
+  buildTierRewardTransactionRef,
+  computeRewardPeriodKey,
+  computeTierRewardForCustomer,
+  formatRewardFrequencyLabel,
+  formatRewardTypeLabel,
+  formatTierRewardValue,
+  normalizeCustomerRewardsConfig,
+  resolveEffectiveCustomerRewardTier,
+  validateTierRewardsHierarchy,
+} from '../lib/tierRewards';
 import { formatTrustStatusLabel, getTrustStatusTone } from './TrustPremiumBadges';
 
 interface AdminTrustPremiumPanelProps {
@@ -54,6 +77,7 @@ interface AdminTrustPremiumPanelProps {
 
 type AdminTpSubTab =
   | 'membership_pricing'
+  | 'tier_rewards'
   | 'benefits'
   | 'checkin_rewards'
   | 'daily_shake'
@@ -65,6 +89,7 @@ interface MemberRow {
   customerName: string;
   accountStatus: string;
   currentTier: TrustTier;
+  effectiveRewardTier: CustomerRewardTier;
   status: TrustStatus;
   paidQualificationCents: number;
   verifiedQualifyingCents: number;
@@ -81,6 +106,9 @@ interface MemberRow {
   checkInCashPendingCents: number;
   shakeCashCreditedCents: number;
   shakeCashPendingCents: number;
+  tierCashCreditedCents: number;
+  tierCashPendingCents: number;
+  totalTierClaims: number;
   totalShakes: number;
 }
 
@@ -190,8 +218,44 @@ export function AdminTrustPremiumPanel({
   const [membershipPayments, setMembershipPayments] = useState<MembershipPaymentRecord[]>([]);
   const [checkIns, setCheckIns] = useState<CheckInRow[]>([]);
   const [shakeEntries, setShakeEntries] = useState<ShakeEntryRow[]>([]);
+  const [tierRewardClaims, setTierRewardClaims] = useState<TierRewardClaimRecord[]>([]);
   const [rewardTransactions, setRewardTransactions] = useState<RewardTransactionRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<TpAuditRow[]>([]);
+
+  // Permanent Tier-Based Customer Rewards Config (Regular < Bronze < Silver < Gold)
+  const [savedTierRewardsConfig, setSavedTierRewardsConfig] = useState<CustomerRewardsConfigClient>(
+    DEFAULT_CUSTOMER_REWARDS_CONFIG
+  );
+  const [tierRewardsDraft, setTierRewardsDraft] = useState<{
+    isEnabled: boolean;
+    rewardType: CustomerRewardType;
+    rewardFrequency: CustomerRewardFrequency;
+    currency: string;
+    timezone: string;
+    regularInput: string;
+    bronzeInput: string;
+    silverInput: string;
+    goldInput: string;
+    regularLabel: string;
+    bronzeLabel: string;
+    silverLabel: string;
+    goldLabel: string;
+  }>({
+    isEnabled: true,
+    rewardType: 'fixed_cash',
+    rewardFrequency: 'daily',
+    currency: 'USD',
+    timezone: 'UTC',
+    regularInput: '1.00',
+    bronzeInput: '2.50',
+    silverInput: '5.00',
+    goldInput: '10.00',
+    regularLabel: 'Regular Customer Reward',
+    bronzeLabel: 'Bronze Customer Reward',
+    silverLabel: 'Silver Customer Reward',
+    goldLabel: 'Gold Customer Reward',
+  });
+  const [adminEventRefInput, setAdminEventRefInput] = useState('');
 
   // Shared Firestore config state (edited via separate dedicated forms for Membership Pricing vs Daily Check-In)
   const [cfgDraft, setCfgDraft] = useState({
@@ -271,7 +335,7 @@ export function AdminTrustPremiumPanel({
     'all' | 'pending_authorization' | 'credited' | 'declined'
   >('all');
   const [rewardSourceFilter, setRewardSourceFilter] = useState<
-    'all' | 'daily_checkin' | 'daily_shake'
+    'all' | 'tier_reward' | 'daily_checkin' | 'daily_shake'
   >('all');
   const [rewardSearch, setRewardSearch] = useState('');
 
@@ -279,9 +343,19 @@ export function AdminTrustPremiumPanel({
     setLoading(true);
     setErr('');
     try {
+      const readDocFresh = async (ref: ReturnType<typeof doc>) => {
+        try {
+          return await getDocFromServer(ref);
+        } catch {
+          return await getDoc(ref).catch(() => null);
+        }
+      };
+
       const [
         cfgSnap,
         shakeCfgSnap,
+        tierRewCfgSnap,
+        tierClaimsSnap,
         benSnap,
         memSnap,
         memPaySnap,
@@ -294,8 +368,10 @@ export function AdminTrustPremiumPanel({
         audSnap,
         usersSnap,
       ] = await Promise.all([
-        getDoc(doc(db, 'trustPremiumConfig', 'default')).catch(() => null),
-        getDoc(doc(db, 'dailyShakeConfig', 'default')).catch(() => null),
+        readDocFresh(doc(db, 'trustPremiumConfig', 'default')),
+        readDocFresh(doc(db, 'dailyShakeConfig', 'default')),
+        readDocFresh(doc(db, 'customerRewardsConfig', 'default')),
+        getDocs(collection(db, 'tierRewardClaims')).catch(() => null),
         getDocs(collection(db, 'trustPremiumBenefits')).catch(() => null),
         getDocs(collection(db, 'trustPremiumMemberships')).catch(() => null),
         getDocs(collection(db, 'membershipPayments')).catch(() => null),
@@ -308,6 +384,30 @@ export function AdminTrustPremiumPanel({
         getDocs(collection(db, 'trustPremiumAuditLogs')).catch(() => null),
         getDocs(collection(db, 'users')).catch(() => null),
       ]);
+
+      const normalizedTierCfg = normalizeCustomerRewardsConfig(
+        tierRewCfgSnap?.exists() ? (tierRewCfgSnap.data() as Record<string, unknown>) : null
+      );
+      setSavedTierRewardsConfig(normalizedTierCfg);
+      const formatDraftVal = (val: number, rType: CustomerRewardType) => {
+        if (rType === 'points_xp') return String(Math.round(val));
+        return (val / 100).toFixed(2);
+      };
+      setTierRewardsDraft({
+        isEnabled: normalizedTierCfg.isEnabled,
+        rewardType: normalizedTierCfg.rewardType,
+        rewardFrequency: normalizedTierCfg.rewardFrequency,
+        currency: normalizedTierCfg.currency,
+        timezone: normalizedTierCfg.timezone,
+        regularInput: formatDraftVal(normalizedTierCfg.regularRewardValue, normalizedTierCfg.rewardType),
+        bronzeInput: formatDraftVal(normalizedTierCfg.bronzeRewardValue, normalizedTierCfg.rewardType),
+        silverInput: formatDraftVal(normalizedTierCfg.silverRewardValue, normalizedTierCfg.rewardType),
+        goldInput: formatDraftVal(normalizedTierCfg.goldRewardValue, normalizedTierCfg.rewardType),
+        regularLabel: normalizedTierCfg.regularLabel,
+        bronzeLabel: normalizedTierCfg.bronzeLabel,
+        silverLabel: normalizedTierCfg.silverLabel,
+        goldLabel: normalizedTierCfg.goldLabel,
+      });
 
       if (cfgSnap?.exists()) {
         const c = cfgSnap.data();
@@ -457,6 +557,31 @@ export function AdminTrustPremiumPanel({
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+      const allTierClaims: TierRewardClaimRecord[] = (tierClaimsSnap?.docs || [])
+        .map((d) => {
+          const c = d.data();
+          const uid = String(c.userId || '');
+          return {
+            id: String(c.id || d.id),
+            userId: uid,
+            customerEmail: String(c.customerEmail || userMap.get(uid)?.email || uid),
+            customerTier: (c.customerTier || 'REGULAR') as CustomerRewardTier,
+            rewardType: (c.rewardType || 'fixed_cash') as CustomerRewardType,
+            rewardFrequency: (c.rewardFrequency || 'daily') as CustomerRewardFrequency,
+            configuredValue: Math.max(0, Math.round(Number(c.configuredValue || 0))),
+            cashAmountCents: Math.max(0, Math.round(Number(c.cashAmountCents || 0))),
+            xpAwarded: Math.max(0, Math.round(Number(c.xpAwarded || 0))),
+            periodKey: String(c.periodKey || ''),
+            transactionReference: String(c.transactionReference || d.id),
+            rewardTxId: typeof c.rewardTxId === 'string' ? c.rewardTxId : null,
+            creditStatus: (c.creditStatus || 'pending_authorization') as RewardCreditStatus,
+            description: String(c.description || ''),
+            createdAt: timestampToIso(c.createdAt),
+            creditedAt: c.authorizedAt ? timestampToIso(c.authorizedAt) : null,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
       const allRewardTxs: RewardTransactionRecord[] = (rewTxSnap?.docs || [])
         .map((d) => {
           const t = d.data();
@@ -467,6 +592,30 @@ export function AdminTrustPremiumPanel({
             customerEmail: String(t.customerEmail || userMap.get(uid)?.email || uid),
             source: (t.source || 'daily_checkin') as RewardTransactionRecord['source'],
             sourceRefId: String(t.sourceRefId || ''),
+            customerTier:
+              t.customerTier === 'REGULAR' ||
+              t.customerTier === 'BRONZE' ||
+              t.customerTier === 'SILVER' ||
+              t.customerTier === 'GOLD'
+                ? (t.customerTier as CustomerRewardTier)
+                : null,
+            rewardType:
+              t.rewardType === 'fixed_cash' ||
+              t.rewardType === 'percentage_bonus' ||
+              t.rewardType === 'points_xp'
+                ? (t.rewardType as CustomerRewardType)
+                : null,
+            rewardFrequency:
+              t.rewardFrequency === 'daily' ||
+              t.rewardFrequency === 'weekly' ||
+              t.rewardFrequency === 'monthly' ||
+              t.rewardFrequency === 'per_qualifying_event'
+                ? (t.rewardFrequency as CustomerRewardFrequency)
+                : null,
+            rewardValue: typeof t.rewardValue === 'number' ? t.rewardValue : null,
+            periodKey: typeof t.periodKey === 'string' ? t.periodKey : null,
+            transactionReference:
+              typeof t.transactionReference === 'string' ? t.transactionReference : null,
             cashAmountCents: Math.max(0, Math.round(Number(t.cashAmountCents || 0))),
             creditStatus: (t.creditStatus || 'pending_authorization') as RewardCreditStatus,
             description: String(t.description || ''),
@@ -486,6 +635,7 @@ export function AdminTrustPremiumPanel({
         const xp = xpMap.get(uid) || {};
         const userChks = allCheckins.filter((c) => c.userId === uid);
         const userShakes = allShakes.filter((s) => s.userId === uid);
+        const userTierClaims = allTierClaims.filter((c) => c.userId === uid);
         const userApprovedPayments = paymentsList
           .filter((p) => p.userId === uid && p.status === 'approved')
           .reduce((s, p) => s + p.amountCents, 0);
@@ -502,14 +652,30 @@ export function AdminTrustPremiumPanel({
         const shakeCashPendingCents = userShakes
           .filter((sh) => sh.creditStatus === 'pending_authorization')
           .reduce((s, sh) => s + sh.cashAmountCents, 0);
+        const tierCashCreditedCents = userTierClaims
+          .filter((tc) => tc.creditStatus === 'credited')
+          .reduce((s, tc) => s + tc.cashAmountCents, 0);
+        const tierCashPendingCents = userTierClaims
+          .filter((tc) => tc.creditStatus === 'pending_authorization')
+          .reduce((s, tc) => s + tc.cashAmountCents, 0);
+
+        const rawCurrentTier = (m.currentTier || 'NONE') as TrustTier;
+        const rawStatus = (m.status || 'not_qualified') as TrustStatus;
+        const effectiveRewardTier = resolveEffectiveCustomerRewardTier({
+          currentTier: rawCurrentTier,
+          status: rawStatus,
+          isManualOverride: Boolean(m.isManualOverride),
+          manualOverrideTier: (m.manualOverrideTier as TrustTier) || null,
+        });
 
         return {
           uid,
           customerEmail: info.email,
           customerName: info.fullName,
           accountStatus: info.status,
-          currentTier: (m.currentTier || 'NONE') as TrustTier,
-          status: (m.status || 'not_qualified') as TrustStatus,
+          currentTier: rawCurrentTier,
+          effectiveRewardTier,
+          status: rawStatus,
           paidQualificationCents: Math.max(
             userApprovedPayments,
             Number(m.paidQualificationCents || 0)
@@ -529,6 +695,9 @@ export function AdminTrustPremiumPanel({
           checkInCashPendingCents,
           shakeCashCreditedCents,
           shakeCashPendingCents,
+          tierCashCreditedCents,
+          tierCashPendingCents,
+          totalTierClaims: userTierClaims.length,
           totalShakes: userShakes.length,
         };
       });
@@ -604,6 +773,7 @@ export function AdminTrustPremiumPanel({
       setMembershipPayments(paymentsList);
       setCheckIns(allCheckins);
       setShakeEntries(allShakes);
+      setTierRewardClaims(allTierClaims);
       setRewardTransactions(allRewardTxs);
       setAuditLogs(audList);
     } catch (e) {
@@ -800,6 +970,29 @@ export function AdminTrustPremiumPanel({
         });
       }
 
+      const unifiedMembershipNotif = buildFirestoreNotificationDoc({
+        userId: payment.userId,
+        eventType: decision === 'approved' ? 'membership_upgraded' : 'membership_rejected',
+        entityId: `${payment.id}_${decision}`,
+        title:
+          decision === 'approved'
+            ? `Trust Premium Upgraded to ${payment.requestedTier}`
+            : `${payment.requestedTier} Membership Payment Declined`,
+        message:
+          decision === 'approved'
+            ? `Your ${payment.requestedTier} qualification payment (${formatCurrency(payment.amountCents / 100)}, Ref: ${payment.paymentReference}) has been approved. Updated tier reward rates and privileges are active immediately.`
+            : `Your ${payment.requestedTier} qualification payment (Ref: ${payment.paymentReference}) was declined during verification. Contact support for clarification.`,
+        severity: decision === 'approved' ? 'success' : 'error',
+        category: 'rewards',
+        actionTab: 'trust_premium',
+        relatedEntityType: 'membershipPayments',
+        relatedEntityId: payment.id,
+        transactionReference: payment.paymentReference,
+        amountCents: payment.amountCents,
+        currency: payment.currency || 'USD',
+      });
+      batch.set(doc(db, 'notifications', unifiedMembershipNotif.docId), unifiedMembershipNotif.payload);
+
       const logId = generateSafeFirestoreId('tpa');
       batch.set(doc(db, 'trustPremiumAuditLogs', logId), {
         id: logId,
@@ -812,6 +1005,24 @@ export function AdminTrustPremiumPanel({
       });
 
       await batch.commit();
+
+      if (payment.customerEmail) {
+        void dispatchNotificationEmailAndLog({
+          notificationId: unifiedMembershipNotif.docId,
+          eventId: unifiedMembershipNotif.docId,
+          eventType: decision === 'approved' ? 'membership_upgraded' : 'membership_rejected',
+          category: 'rewards',
+          recipientUid: payment.userId,
+          recipientEmail: payment.customerEmail,
+          title: String(unifiedMembershipNotif.payload.title),
+          message: String(unifiedMembershipNotif.payload.message),
+          amountFormatted: formatCurrency(payment.amountCents / 100),
+          reference: payment.paymentReference,
+          statusLabel: decision === 'approved' ? `${payment.requestedTier} Active` : 'Declined',
+          isAdminAction: true,
+        });
+      }
+
       setMsg(
         decision === 'approved'
           ? `Approved ${payment.requestedTier} membership payment for ${payment.customerEmail}. Tier is now active.`
@@ -934,16 +1145,31 @@ export function AdminTrustPremiumPanel({
         const cashRef = doc(db, 'customerCashAccounts', txRow.userId);
         const cashSnap = decision === 'credited' ? await tx.get(cashRef) : null;
 
-        // Also update source check-in or shake doc if it exists
+        // Also update source check-in, shake, or tier reward claim doc if it exists
         const sourceCol =
           txRow.source === 'daily_checkin'
             ? 'dailyCheckIns'
             : txRow.source === 'daily_shake'
             ? 'dailyShakeEntries'
+            : txRow.source === 'tier_reward'
+            ? 'tierRewardClaims'
             : null;
         const sourceRef =
           sourceCol && txRow.sourceRefId ? doc(db, sourceCol, txRow.sourceRefId) : null;
         const sourceSnap = sourceRef ? await tx.get(sourceRef) : null;
+
+        const xpAcctRef =
+          decision === 'credited' && txRow.source === 'tier_reward' && txRow.rewardType === 'points_xp'
+            ? doc(db, 'orbitXpAccounts', txRow.userId)
+            : null;
+        const xpAcctSnap = xpAcctRef ? await tx.get(xpAcctRef) : null;
+
+        const sourceDisplayLabel =
+          txRow.source === 'daily_shake'
+            ? 'Daily Shake Cash Prize'
+            : txRow.source === 'tier_reward'
+            ? `${txRow.customerTier || 'REGULAR'} Tier Customer Reward`
+            : 'Daily Check-In Cash Benefit';
 
         if (decision === 'credited' && txRow.cashAmountCents > 0) {
           const curCash = cashSnap?.exists()
@@ -977,11 +1203,9 @@ export function AdminTrustPremiumPanel({
             direction: 'credit',
             status: 'completed',
             reconciliationStatus: 'reconciled',
-            reference: txRow.id.slice(0, 120),
+            reference: (txRow.transactionReference || txRow.id).slice(0, 120),
             idempotencyKey: `rew_${txRow.id}`,
-            description: `${
-              txRow.source === 'daily_shake' ? 'Daily Shake Cash Prize' : 'Daily Check-In Cash Benefit'
-            } Authorized by Super Admin`,
+            description: `${sourceDisplayLabel} Authorized by Super Admin`,
             createdAt: serverTimestamp(),
           });
 
@@ -989,10 +1213,49 @@ export function AdminTrustPremiumPanel({
             id: notifId,
             userId: txRow.userId,
             isBroadcast: false,
-            title: 'Cash Reward Credited',
-            message: `${formatCurrency(txRow.cashAmountCents / 100)} from ${
-              txRow.source === 'daily_shake' ? 'Daily Shake' : 'Daily Check-In'
-            } has been authorized and credited to your cash balance.`,
+            title: txRow.source === 'tier_reward' ? `${txRow.customerTier || 'Customer'} Tier Reward Credited` : 'Cash Reward Credited',
+            message: `${formatCurrency(txRow.cashAmountCents / 100)} from ${sourceDisplayLabel} has been authorized and credited to your cash balance.`,
+            isRead: false,
+            createdAt: nowIso,
+          });
+        } else if (
+          decision === 'credited' &&
+          txRow.source === 'tier_reward' &&
+          txRow.rewardType === 'points_xp' &&
+          Number(txRow.rewardValue || 0) > 0 &&
+          xpAcctRef
+        ) {
+          const xpDelta = Math.round(Number(txRow.rewardValue || 0));
+          const curXp = xpAcctSnap?.exists()
+            ? xpAcctSnap.data()
+            : { balanceXp: 0, lifetimeEarnedXp: 0, lifetimeRedeemedXp: 0 };
+          const nextBalance = Number(curXp.balanceXp || 0) + xpDelta;
+          const xpTxId = generateSafeFirestoreId('xpt');
+
+          tx.set(xpAcctRef, {
+            userId: txRow.userId,
+            balanceXp: nextBalance,
+            lifetimeEarnedXp: Number(curXp.lifetimeEarnedXp || 0) + xpDelta,
+            lifetimeRedeemedXp: Number(curXp.lifetimeRedeemedXp || 0),
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'orbitXpTransactions', xpTxId), {
+            id: xpTxId,
+            userId: txRow.userId,
+            direction: 'credit',
+            activityCode: `TIER_REWARD_${txRow.customerTier || 'REGULAR'}`,
+            xpAmount: xpDelta,
+            balanceAfterXp: nextBalance,
+            idempotencyKey: `tier_xp_${txRow.id}`,
+            description: `${sourceDisplayLabel} (${xpDelta.toLocaleString()} XP)`,
+            createdAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'trustPremiumNotifications', notifId), {
+            id: notifId,
+            userId: txRow.userId,
+            isBroadcast: false,
+            title: `${txRow.customerTier || 'Customer'} Tier XP Reward Credited`,
+            message: `${xpDelta.toLocaleString()} ORBIT XP from ${sourceDisplayLabel} has been authorized and added to your account.`,
             isRead: false,
             createdAt: nowIso,
           });
@@ -1003,8 +1266,8 @@ export function AdminTrustPremiumPanel({
           authorizedBy: adminUid,
           adminNote:
             decision === 'credited'
-              ? 'Cash credit authorized by Super Admin.'
-              : 'Cash credit declined by Super Admin.',
+              ? 'Reward credit authorized by Super Admin.'
+              : 'Reward credit declined by Super Admin.',
           ...(decision === 'credited'
             ? { creditedAt: nowIso, ledgerTransactionId: ledgerTxId }
             : {}),
@@ -1013,11 +1276,40 @@ export function AdminTrustPremiumPanel({
         if (sourceRef && sourceSnap?.exists()) {
           tx.update(sourceRef, {
             creditStatus: decision,
-            ...(sourceCol === 'dailyShakeEntries'
+            ...(sourceCol === 'dailyShakeEntries' || sourceCol === 'tierRewardClaims'
               ? { authorizedBy: adminUid, authorizedAt: nowIso }
               : {}),
           });
         }
+
+        const unifiedRewardNotif = buildFirestoreNotificationDoc({
+          userId: txRow.userId,
+          eventType: decision === 'credited' ? 'reward_credited' : 'reward_declined',
+          entityId: `${txRow.id}_${decision}`,
+          title:
+            decision === 'credited'
+              ? txRow.rewardType === 'points_xp' && txRow.cashAmountCents === 0
+                ? `${txRow.customerTier || 'Customer'} Tier XP Reward Credited`
+                : txRow.source === 'tier_reward'
+                  ? `${txRow.customerTier || 'Customer'} Tier Reward Credited`
+                  : 'Cash Reward Credited'
+              : 'Reward Claim Declined',
+          message:
+            decision === 'credited'
+              ? txRow.rewardType === 'points_xp' && txRow.cashAmountCents === 0
+                ? `${Number(txRow.rewardValue || 0).toLocaleString()} ORBIT XP from ${sourceDisplayLabel} has been authorized and credited to your account.`
+                : `${formatCurrency(txRow.cashAmountCents / 100)} from ${sourceDisplayLabel} has been authorized and credited to your available cash balance.`
+              : `Your reward claim (${txRow.transactionReference || txRow.id}) from ${sourceDisplayLabel} was declined during administrative review.`,
+          severity: decision === 'credited' ? 'success' : 'warning',
+          category: 'rewards',
+          actionTab: 'trust_premium',
+          relatedEntityType: 'rewardTransactions',
+          relatedEntityId: txRow.id,
+          transactionReference: (txRow.transactionReference || txRow.id).slice(0, 120),
+          amountCents: txRow.cashAmountCents,
+          currency: 'USD',
+        });
+        tx.set(doc(db, 'notifications', unifiedRewardNotif.docId), unifiedRewardNotif.payload);
 
         tx.set(doc(db, 'trustPremiumAuditLogs', logId), {
           id: logId,
@@ -1025,19 +1317,373 @@ export function AdminTrustPremiumPanel({
           action: decision === 'credited' ? 'AUTHORIZE_REWARD_CASH_CREDIT' : 'DECLINE_REWARD_CASH_CREDIT',
           targetType: 'rewardTransactions',
           targetId: txRow.id,
-          reason: `${decision.toUpperCase()} $${(txRow.cashAmountCents / 100).toFixed(2)} (${txRow.source}) for ${txRow.customerEmail || txRow.userId}`,
+          reason: `${decision.toUpperCase()} $${(txRow.cashAmountCents / 100).toFixed(2)} (${txRow.source}${txRow.customerTier ? ` · ${txRow.customerTier}` : ''}) for ${txRow.customerEmail || txRow.userId}`,
           createdAt: nowIso,
         });
       });
 
+      if (txRow.customerEmail) {
+        const emailDocId = buildFirestoreNotificationDoc({
+          userId: txRow.userId,
+          eventType: decision === 'credited' ? 'reward_credited' : 'reward_declined',
+          entityId: `${txRow.id}_${decision}`,
+        }).docId;
+        void dispatchNotificationEmailAndLog({
+          notificationId: emailDocId,
+          eventId: emailDocId,
+          eventType: decision === 'credited' ? 'reward_credited' : 'reward_declined',
+          category: 'rewards',
+          recipientUid: txRow.userId,
+          recipientEmail: txRow.customerEmail,
+          title:
+            decision === 'credited'
+              ? `${txRow.customerTier || 'Customer'} Reward Credited`
+              : 'Reward Claim Declined',
+          message:
+            decision === 'credited'
+              ? `${formatCurrency(txRow.cashAmountCents / 100)} from ${(txRow.source || 'tier rewards').replace(/_/g, ' ')} has been credited to your account.`
+              : `Your reward claim (${txRow.transactionReference || txRow.id}) was declined during review.`,
+          amountFormatted: formatCurrency(txRow.cashAmountCents / 100),
+          reference: (txRow.transactionReference || txRow.id).slice(0, 120),
+          statusLabel: decision === 'credited' ? 'Credited' : 'Declined',
+          isAdminAction: true,
+        });
+      }
+
       setMsg(
         decision === 'credited'
-          ? `Authorized and credited ${formatCurrency(txRow.cashAmountCents / 100)} to ${txRow.customerEmail || txRow.userId}'s cash balance.`
+          ? txRow.rewardType === 'points_xp' && txRow.cashAmountCents === 0
+            ? `Authorized and credited ${Number(txRow.rewardValue || 0).toLocaleString()} XP to ${txRow.customerEmail || txRow.userId}.`
+            : `Authorized and credited ${formatCurrency(txRow.cashAmountCents / 100)} to ${txRow.customerEmail || txRow.userId}'s cash balance.`
           : `Declined reward credit for ${txRow.customerEmail || txRow.userId}.`
       );
       await loadData();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to process reward credit authorization.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Parse draft inputs for Customer Rewards Config (all 4 tiers together)
+  const parsedTierDraftValues = useMemo(() => {
+    const parseUnit = (raw: string, rType: CustomerRewardType): number => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return NaN;
+      if (rType === 'points_xp') return Math.round(n);
+      return Math.round(n * 100); // USD cents or percentage basis points
+    };
+    const regularRewardValue = parseUnit(tierRewardsDraft.regularInput, tierRewardsDraft.rewardType);
+    const bronzeRewardValue = parseUnit(tierRewardsDraft.bronzeInput, tierRewardsDraft.rewardType);
+    const silverRewardValue = parseUnit(tierRewardsDraft.silverInput, tierRewardsDraft.rewardType);
+    const goldRewardValue = parseUnit(tierRewardsDraft.goldInput, tierRewardsDraft.rewardType);
+    const validation = validateTierRewardsHierarchy({
+      rewardType: tierRewardsDraft.rewardType,
+      rewardFrequency: tierRewardsDraft.rewardFrequency,
+      regularRewardValue,
+      bronzeRewardValue,
+      silverRewardValue,
+      goldRewardValue,
+    });
+    return {
+      regularRewardValue,
+      bronzeRewardValue,
+      silverRewardValue,
+      goldRewardValue,
+      validation,
+    };
+  }, [tierRewardsDraft]);
+
+  // Save all four tier reward configurations together permanently to Firestore with ONE Save button
+  const handleSaveTierRewardsConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!requireSuperAdmin()) return;
+
+    const {
+      regularRewardValue,
+      bronzeRewardValue,
+      silverRewardValue,
+      goldRewardValue,
+      validation,
+    } = parsedTierDraftValues;
+
+    if (!validation.valid) {
+      setErr(validation.error || 'Reward hierarchy must strictly satisfy Regular < Bronze < Silver < Gold.');
+      return;
+    }
+
+    setSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      const nowIso = new Date().toISOString();
+      const payload: CustomerRewardsConfigClient = {
+        id: 'default',
+        isEnabled: Boolean(tierRewardsDraft.isEnabled),
+        rewardType: tierRewardsDraft.rewardType,
+        rewardFrequency: tierRewardsDraft.rewardFrequency,
+        currency: (tierRewardsDraft.currency || 'USD').trim().toUpperCase().slice(0, 12),
+        timezone: (tierRewardsDraft.timezone || 'UTC').trim().slice(0, 64),
+        regularRewardValue,
+        bronzeRewardValue,
+        silverRewardValue,
+        goldRewardValue,
+        regularLabel: (tierRewardsDraft.regularLabel || 'Regular Customer Reward').trim().slice(0, 120),
+        bronzeLabel: (tierRewardsDraft.bronzeLabel || 'Bronze Customer Reward').trim().slice(0, 120),
+        silverLabel: (tierRewardsDraft.silverLabel || 'Silver Customer Reward').trim().slice(0, 120),
+        goldLabel: (tierRewardsDraft.goldLabel || 'Gold Customer Reward').trim().slice(0, 120),
+        updatedBy: adminUid.slice(0, 128),
+        updatedAt: nowIso,
+      };
+
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'customerRewardsConfig', 'default'), payload);
+      const logId = generateSafeFirestoreId('tpa');
+      batch.set(doc(db, 'trustPremiumAuditLogs', logId), {
+        id: logId,
+        actor: adminUid,
+        action: 'UPDATE_CUSTOMER_TIER_REWARDS_CONFIG',
+        targetType: 'customerRewardsConfig',
+        targetId: 'default',
+        reason: `Saved permanent 4-tier rewards (${payload.rewardType}, ${payload.rewardFrequency}): Regular ${formatTierRewardValue(payload.regularRewardValue, payload.rewardType, payload.currency)} < Bronze ${formatTierRewardValue(payload.bronzeRewardValue, payload.rewardType, payload.currency)} < Silver ${formatTierRewardValue(payload.silverRewardValue, payload.rewardType, payload.currency)} < Gold ${formatTierRewardValue(payload.goldRewardValue, payload.rewardType, payload.currency)}`,
+        createdAt: nowIso,
+      });
+      await batch.commit();
+
+      setMsg(
+        `Saved permanent Customer Rewards Configuration to Firestore: Regular (${formatTierRewardValue(payload.regularRewardValue, payload.rewardType, payload.currency)}) < Bronze (${formatTierRewardValue(payload.bronzeRewardValue, payload.rewardType, payload.currency)}) < Silver (${formatTierRewardValue(payload.silverRewardValue, payload.rewardType, payload.currency)}) < Gold (${formatTierRewardValue(payload.goldRewardValue, payload.rewardType, payload.currency)}). Applied automatically across all customer tiers.`
+      );
+      await loadData();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to save Customer Rewards Configuration.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Super Admin atomic issuance of a customer's tier-based reward (automatically using saved Firestore config + customer's current tier, with duplicate prevention)
+  const handleAdminIssueTierReward = async (member: MemberRow) => {
+    if (!requireSuperAdmin()) return;
+    setSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      const cfg = savedTierRewardsConfig;
+      if (!cfg.isEnabled) {
+        throw new Error('Customer tier rewards are currently paused. Enable them before issuing rewards.');
+      }
+      const periodKey = computeRewardPeriodKey(
+        cfg.rewardFrequency,
+        new Date(),
+        cfg.timezone,
+        cfg.rewardFrequency === 'per_qualifying_event'
+          ? adminEventRefInput.trim() || `admin_${new Date().toISOString().slice(0, 10)}`
+          : undefined
+      );
+      const claimId = buildTierRewardClaimId(member.uid, cfg.rewardFrequency, periodKey);
+      const effectiveTier = member.effectiveRewardTier;
+      const computed = computeTierRewardForCustomer({
+        tier: effectiveTier,
+        config: cfg,
+        qualifyingBaseCents: member.verifiedQualifyingCents,
+      });
+      const rewardTxId = generateSafeFirestoreId('rtx');
+      const ledgerTxId = generateSafeFirestoreId('tx');
+      const notifId = generateSafeFirestoreId('tpn');
+      const logId = generateSafeFirestoreId('tpa');
+      const nowIso = new Date().toISOString();
+      const txRef = buildTierRewardTransactionRef(effectiveTier, periodKey, member.uid);
+      const formattedVal = formatTierRewardValue(computed.configuredValue, cfg.rewardType, cfg.currency);
+      const freqLabel = formatRewardFrequencyLabel(cfg.rewardFrequency);
+      const desc = `${computed.label} (${effectiveTier} Tier · ${freqLabel} · ${formattedVal} · Period ${periodKey} · Ref ${txRef})`.slice(0, 500);
+
+      await runTransaction(db, async (tx) => {
+        const claimRef = doc(db, 'tierRewardClaims', claimId);
+        const existingClaim = await tx.get(claimRef);
+        if (existingClaim.exists()) {
+          throw new Error(
+            `Duplicate reward prevented: ${member.customerEmail} already has a ${cfg.rewardFrequency} tier reward record for period ${periodKey}.`
+          );
+        }
+
+        const cashRef = doc(db, 'customerCashAccounts', member.uid);
+        const cashSnap = computed.cashAmountCents > 0 ? await tx.get(cashRef) : null;
+        const xpRef = computed.xpAwarded > 0 ? doc(db, 'orbitXpAccounts', member.uid) : null;
+        const xpSnap = xpRef ? await tx.get(xpRef) : null;
+
+        const creditStatus: RewardCreditStatus =
+          computed.cashAmountCents > 0 || computed.xpAwarded > 0 ? 'credited' : 'zero_reward';
+
+        tx.set(claimRef, {
+          id: claimId,
+          userId: member.uid,
+          customerEmail: member.customerEmail.slice(0, 254),
+          customerTier: effectiveTier,
+          rewardType: cfg.rewardType,
+          rewardFrequency: cfg.rewardFrequency,
+          configuredValue: computed.configuredValue,
+          cashAmountCents: computed.cashAmountCents,
+          xpAwarded: computed.xpAwarded,
+          periodKey,
+          transactionReference: txRef,
+          rewardTxId,
+          creditStatus,
+          description: desc,
+          serverReceiptHash: `admin_issued_${claimId}_${rewardTxId}`.slice(0, 120),
+          authorizedBy: adminUid,
+          authorizedAt: nowIso,
+          createdAt: nowIso,
+        });
+
+        tx.set(doc(db, 'rewardTransactions', rewardTxId), {
+          id: rewardTxId,
+          userId: member.uid,
+          customerEmail: member.customerEmail.slice(0, 254),
+          source: 'tier_reward',
+          sourceRefId: claimId,
+          customerTier: effectiveTier,
+          rewardType: cfg.rewardType,
+          rewardFrequency: cfg.rewardFrequency,
+          rewardValue: computed.configuredValue,
+          periodKey,
+          transactionReference: txRef,
+          cashAmountCents: computed.cashAmountCents,
+          creditStatus,
+          description: desc,
+          prizeLabel: `${effectiveTier} Tier · ${computed.label}`.slice(0, 160),
+          authorizedBy: adminUid,
+          adminNote: 'Issued and credited automatically via Customer Tier Rewards.',
+          ...(creditStatus === 'credited' ? { creditedAt: nowIso, ledgerTransactionId: ledgerTxId } : {}),
+          createdAt: nowIso,
+        });
+
+        if (computed.cashAmountCents > 0) {
+          const curCash = cashSnap?.exists()
+            ? cashSnap.data()
+            : {
+                availableCents: 0,
+                reservedCents: 0,
+                totalDepositedCents: 0,
+                totalWithdrawnCents: 0,
+                totalFeesCents: 0,
+                realizedPnlCents: 0,
+              };
+          tx.set(cashRef, {
+            userId: member.uid,
+            availableCents: Number(curCash.availableCents || 0) + computed.cashAmountCents,
+            reservedCents: Number(curCash.reservedCents || 0),
+            totalDepositedCents: Number(curCash.totalDepositedCents || 0),
+            totalWithdrawnCents: Number(curCash.totalWithdrawnCents || 0),
+            totalFeesCents: Number(curCash.totalFeesCents || 0),
+            realizedPnlCents: Number(curCash.realizedPnlCents || 0) + computed.cashAmountCents,
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'transactions', ledgerTxId), {
+            id: ledgerTxId,
+            userId: member.uid,
+            type: 'reward_credit',
+            amountCents: computed.cashAmountCents,
+            feeCents: 0,
+            direction: 'credit',
+            status: 'completed',
+            reconciliationStatus: 'reconciled',
+            reference: txRef.slice(0, 120),
+            idempotencyKey: `tier_${claimId}`,
+            description: `${effectiveTier} Tier Customer Reward (${periodKey})`,
+            createdAt: serverTimestamp(),
+          });
+        } else if (computed.xpAwarded > 0 && xpRef) {
+          const curXp = xpSnap?.exists()
+            ? xpSnap.data()
+            : { balanceXp: 0, lifetimeEarnedXp: 0, lifetimeRedeemedXp: 0 };
+          const nextBalance = Number(curXp.balanceXp || 0) + computed.xpAwarded;
+          const xpTxId = generateSafeFirestoreId('xpt');
+          tx.set(xpRef, {
+            userId: member.uid,
+            balanceXp: nextBalance,
+            lifetimeEarnedXp: Number(curXp.lifetimeEarnedXp || 0) + computed.xpAwarded,
+            lifetimeRedeemedXp: Number(curXp.lifetimeRedeemedXp || 0),
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'orbitXpTransactions', xpTxId), {
+            id: xpTxId,
+            userId: member.uid,
+            direction: 'credit',
+            activityCode: `TIER_REWARD_${effectiveTier}`,
+            xpAmount: computed.xpAwarded,
+            balanceAfterXp: nextBalance,
+            idempotencyKey: `tier_xp_${claimId}`,
+            description: `${effectiveTier} Tier Customer XP Reward (${periodKey})`,
+            createdAt: serverTimestamp(),
+          });
+        }
+
+        tx.set(doc(db, 'trustPremiumNotifications', notifId), {
+          id: notifId,
+          userId: member.uid,
+          isBroadcast: false,
+          title: `${effectiveTier} Tier Customer Reward Credited`,
+          message: `Your automated ${effectiveTier} customer reward (${formattedVal}) for period ${periodKey} has been credited. Ref: ${txRef}.`,
+          isRead: false,
+          createdAt: nowIso,
+        });
+
+        const unifiedIssuedNotif = buildFirestoreNotificationDoc({
+          userId: member.uid,
+          eventType: 'reward_credited',
+          entityId: claimId,
+          title: `${effectiveTier} Tier Customer Reward Credited`,
+          message: `Your automated ${effectiveTier} customer reward (${formattedVal}) for period ${periodKey} has been credited. Ref: ${txRef}.`,
+          severity: 'success',
+          category: 'rewards',
+          actionTab: 'trust_premium',
+          relatedEntityType: 'tierRewardClaims',
+          relatedEntityId: claimId,
+          transactionReference: txRef,
+          amountCents: computed.cashAmountCents,
+          currency: cfg.currency || 'USD',
+        });
+        tx.set(doc(db, 'notifications', unifiedIssuedNotif.docId), unifiedIssuedNotif.payload);
+
+        tx.set(doc(db, 'trustPremiumAuditLogs', logId), {
+          id: logId,
+          actor: adminUid,
+          action: 'ISSUE_CUSTOMER_TIER_REWARD',
+          targetType: 'tierRewardClaims',
+          targetId: claimId,
+          reason: `Issued ${effectiveTier} tier reward (${formattedVal}) to ${member.customerEmail} for period ${periodKey} (Ref ${txRef})`,
+          createdAt: nowIso,
+        });
+      });
+
+      if (member.customerEmail) {
+        const emailDocId = buildFirestoreNotificationDoc({
+          userId: member.uid,
+          eventType: 'reward_credited',
+          entityId: claimId,
+        }).docId;
+        void dispatchNotificationEmailAndLog({
+          notificationId: emailDocId,
+          eventId: emailDocId,
+          eventType: 'reward_credited',
+          category: 'rewards',
+          recipientUid: member.uid,
+          recipientEmail: member.customerEmail,
+          title: `${effectiveTier} Tier Customer Reward Credited`,
+          message: `Your automated ${effectiveTier} customer reward (${formattedVal}) for period ${periodKey} has been credited. Ref: ${txRef}.`,
+          amountFormatted: formattedVal,
+          reference: txRef,
+          statusLabel: 'Credited',
+          isAdminAction: true,
+        });
+      }
+
+      setMsg(
+        `Credited ${effectiveTier} tier reward (${formattedVal}) to ${member.customerEmail} for period ${periodKey} (Ref ${txRef}).`
+      );
+      await loadData();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to issue tier reward.');
     } finally {
       setSaving(false);
     }
@@ -1229,6 +1875,8 @@ export function AdminTrustPremiumPanel({
         `orbitinvest-trust-rewards-${new Date().toISOString().slice(0, 10)}.json`,
         JSON.stringify(
           {
+            customerRewardsConfig: savedTierRewardsConfig,
+            tierRewardClaims,
             members,
             membershipPayments,
             benefits,
@@ -1249,9 +1897,12 @@ export function AdminTrustPremiumPanel({
     const headers = [
       'UID',
       'Email',
-      'Tier',
+      'Membership Tier',
+      'Effective Reward Tier',
       'Status',
       'Approved Membership Paid USD',
+      'Tier Reward Credited USD',
+      'Tier Reward Pending USD',
       'Check-In Credited USD',
       'Check-In Pending USD',
       'Shake Credited USD',
@@ -1263,8 +1914,11 @@ export function AdminTrustPremiumPanel({
         m.uid,
         m.customerEmail,
         m.currentTier,
+        m.effectiveRewardTier,
         m.status,
         centsToDollars(m.paidQualificationCents).toFixed(2),
+        centsToDollars(m.tierCashCreditedCents).toFixed(2),
+        centsToDollars(m.tierCashPendingCents).toFixed(2),
         centsToDollars(m.checkInCashCreditedCents).toFixed(2),
         centsToDollars(m.checkInCashPendingCents).toFixed(2),
         centsToDollars(m.shakeCashCreditedCents).toFixed(2),
@@ -1287,14 +1941,14 @@ export function AdminTrustPremiumPanel({
       <div className="rounded-2xl border border-[#1E3158] bg-gradient-to-r from-[#0B152C] to-[#0E1E42] p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="text-[11px] font-bold uppercase tracking-widest text-amber-400">
-            Super Admin Governance · Three Independent Systems
+            Super Admin Governance · Automated Tier Rewards &amp; Trust Premium
           </div>
           <h2 className="text-xl font-bold text-white mt-0.5 flex items-center gap-2">
             <Award className="h-5 w-5 text-amber-400" />
-            Trust Premium Membership &amp; Daily Cash Rewards
+            Trust Premium Membership &amp; Customer Rewards Management
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            1. Paid Bronze/Silver/Gold Qualification · 2. Daily Check-In Cash Benefits · 3. Daily Shake Cash Prizes
+            1. Paid Bronze/Silver/Gold Qualification · 2. Permanent 4-Tier Customer Rewards (Regular &lt; Bronze &lt; Silver &lt; Gold) · 3. Daily Check-In · 4. Daily Shake
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1325,7 +1979,7 @@ export function AdminTrustPremiumPanel({
       {!isSuperAdmin && (
         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs text-amber-200 flex items-center gap-2">
           <Lock className="h-4 w-4 text-amber-300 shrink-0" />
-          Read-only view: Only the Super Admin can configure membership prices, manage rewards, approve membership payments, or authorize financial credits.
+          Read-only view: Only the Super Admin can configure membership prices, manage customer tier rewards, approve membership payments, or authorize financial credits.
         </div>
       )}
 
@@ -1346,7 +2000,7 @@ export function AdminTrustPremiumPanel({
         </div>
       )}
 
-      {/* 5 Dedicated Separate Super Admin Management Tabs */}
+      {/* 6 Dedicated Separate Super Admin Management Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-[#1E3158] pb-3">
         {(
           [
@@ -1355,12 +2009,17 @@ export function AdminTrustPremiumPanel({
               label: `1. Membership Qualification & Pricing${pendingPaymentsCount > 0 ? ` (${pendingPaymentsCount})` : ''}`,
               icon: CreditCard,
             },
-            { id: 'benefits', label: '2. Bronze, Silver & Gold Benefits', icon: ShieldCheck },
-            { id: 'checkin_rewards', label: '3. Daily Check-In Cash Rewards', icon: CalendarCheck2 },
-            { id: 'daily_shake', label: '4. Daily Shake Prizes & Limits', icon: Gift },
+            {
+              id: 'tier_rewards',
+              label: '2. Customer Rewards Config (4 Tiers)',
+              icon: Sparkles,
+            },
+            { id: 'benefits', label: '3. Bronze, Silver & Gold Benefits', icon: ShieldCheck },
+            { id: 'checkin_rewards', label: '4. Daily Check-In Cash Rewards', icon: CalendarCheck2 },
+            { id: 'daily_shake', label: '5. Daily Shake Prizes & Limits', icon: Gift },
             {
               id: 'reward_history',
-              label: `5. Reward History & Customer Records${pendingCreditsList.length > 0 ? ` (${pendingCreditsList.length})` : ''}`,
+              label: `6. Reward History & Customer Records${pendingCreditsList.length > 0 ? ` (${pendingCreditsList.length})` : ''}`,
               icon: Coins,
             },
           ] as const
@@ -1386,7 +2045,431 @@ export function AdminTrustPremiumPanel({
 
       {loading && (
         <div className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-6 text-xs text-slate-400">
-          Loading Trust Premium &amp; Daily Rewards data from Firestore...
+          Loading Trust Premium &amp; Customer Rewards data from Firestore...
+        </div>
+      )}
+
+      {/* =====================================================================
+          SECTION 2: PERMANENT TIER-BASED CUSTOMER REWARDS CONFIGURATION
+          (Regular < Bronze < Silver < Gold — Saved Together With One Save Button)
+         ===================================================================== */}
+      {!loading && subTab === 'tier_rewards' && (
+        <div className="space-y-6 text-xs">
+          <form
+            onSubmit={handleSaveTierRewardsConfig}
+            className="rounded-2xl border border-[#1E3158] bg-[#0B152C] p-6 space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#1E3158] pb-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-widest text-amber-400">
+                  Permanent Firestore Configuration · Single Source of Truth
+                </div>
+                <h3 className="text-base font-bold text-white mt-0.5">
+                  Customer Rewards Configuration (Regular &lt; Bronze &lt; Silver &lt; Gold)
+                </h3>
+                <p className="text-slate-400 mt-1 max-w-3xl">
+                  Configure independent rewards for all four customer categories once and save them together permanently in Firestore. Every customer&apos;s applicable reward updates automatically whenever their membership tier changes.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 rounded-lg border border-[#24385E] bg-[#060D1F] px-3.5 py-2 text-slate-200 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={tierRewardsDraft.isEnabled}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) =>
+                    setTierRewardsDraft({ ...tierRewardsDraft, isEnabled: e.target.checked })
+                  }
+                />
+                Tier Rewards Active
+              </label>
+            </div>
+
+            {/* Reward Type, Frequency & Timezone Controls */}
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <label className="block text-slate-400 mb-1.5 font-semibold">Reward Type</label>
+                <select
+                  value={tierRewardsDraft.rewardType}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) => {
+                    const nextType = e.target.value as CustomerRewardType;
+                    setTierRewardsDraft((prev) => ({
+                      ...prev,
+                      rewardType: nextType,
+                      regularInput:
+                        nextType === 'points_xp' ? '100' : nextType === 'percentage_bonus' ? '1.00' : '1.00',
+                      bronzeInput:
+                        nextType === 'points_xp' ? '250' : nextType === 'percentage_bonus' ? '2.50' : '2.50',
+                      silverInput:
+                        nextType === 'points_xp' ? '500' : nextType === 'percentage_bonus' ? '5.00' : '5.00',
+                      goldInput:
+                        nextType === 'points_xp' ? '1000' : nextType === 'percentage_bonus' ? '10.00' : '10.00',
+                    }));
+                  }}
+                  className="w-full rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 text-white"
+                >
+                  <option value="fixed_cash">Fixed Cash (USD)</option>
+                  <option value="percentage_bonus">Percentage Bonus (%)</option>
+                  <option value="points_xp">ORBIT XP Points</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1.5 font-semibold">Reward Frequency</label>
+                <select
+                  value={tierRewardsDraft.rewardFrequency}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) =>
+                    setTierRewardsDraft({
+                      ...tierRewardsDraft,
+                      rewardFrequency: e.target.value as CustomerRewardFrequency,
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 text-white"
+                >
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="per_qualifying_event">Per Qualifying Event</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1.5 font-semibold">Currency</label>
+                <input
+                  type="text"
+                  value={tierRewardsDraft.currency}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) =>
+                    setTierRewardsDraft({ ...tierRewardsDraft, currency: e.target.value.toUpperCase() })
+                  }
+                  maxLength={10}
+                  className="w-full rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 font-mono text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1.5 font-semibold">Schedule Timezone</label>
+                <select
+                  value={tierRewardsDraft.timezone}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) =>
+                    setTierRewardsDraft({ ...tierRewardsDraft, timezone: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 text-white"
+                >
+                  <option value="UTC">UTC</option>
+                  <option value="America/New_York">America/New_York (EST/EDT)</option>
+                  <option value="Europe/London">Europe/London (GMT/BST)</option>
+                  <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+                  <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Live Hierarchy Enforcement Indicator */}
+            <div
+              className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-2 ${
+                parsedTierDraftValues.validation.valid
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                  : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+              }`}
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                {parsedTierDraftValues.validation.valid ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <XCircle className="h-4 w-4 text-rose-400 shrink-0" />
+                )}
+                <span>
+                  {parsedTierDraftValues.validation.valid
+                    ? 'Reward Hierarchy Verified: Regular < Bronze < Silver < Gold'
+                    : parsedTierDraftValues.validation.error}
+                </span>
+              </div>
+              <div className="font-mono text-[11px]">
+                {formatTierRewardValue(parsedTierDraftValues.regularRewardValue || 0, tierRewardsDraft.rewardType, tierRewardsDraft.currency)}
+                {' < '}
+                {formatTierRewardValue(parsedTierDraftValues.bronzeRewardValue || 0, tierRewardsDraft.rewardType, tierRewardsDraft.currency)}
+                {' < '}
+                {formatTierRewardValue(parsedTierDraftValues.silverRewardValue || 0, tierRewardsDraft.rewardType, tierRewardsDraft.currency)}
+                {' < '}
+                {formatTierRewardValue(parsedTierDraftValues.goldRewardValue || 0, tierRewardsDraft.rewardType, tierRewardsDraft.currency)}
+              </div>
+            </div>
+
+            {/* 4 Independent Tier Configuration Cards */}
+            <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {(
+                [
+                  {
+                    tier: 'REGULAR' as CustomerRewardTier,
+                    title: 'Regular Customer',
+                    subtitle: 'Base reward for standard accounts',
+                    border: 'border-slate-500/35',
+                    accent: 'text-slate-200',
+                    inputKey: 'regularInput' as const,
+                    labelKey: 'regularLabel' as const,
+                    parsedVal: parsedTierDraftValues.regularRewardValue,
+                  },
+                  {
+                    tier: 'BRONZE' as CustomerRewardTier,
+                    title: 'Bronze Customer',
+                    subtitle: 'Higher reward than Regular',
+                    border: 'border-orange-500/40',
+                    accent: 'text-orange-300',
+                    inputKey: 'bronzeInput' as const,
+                    labelKey: 'bronzeLabel' as const,
+                    parsedVal: parsedTierDraftValues.bronzeRewardValue,
+                  },
+                  {
+                    tier: 'SILVER' as CustomerRewardTier,
+                    title: 'Silver Customer',
+                    subtitle: 'Higher reward than Bronze',
+                    border: 'border-sky-400/40',
+                    accent: 'text-sky-200',
+                    inputKey: 'silverInput' as const,
+                    labelKey: 'silverLabel' as const,
+                    parsedVal: parsedTierDraftValues.silverRewardValue,
+                  },
+                  {
+                    tier: 'GOLD' as CustomerRewardTier,
+                    title: 'Gold Customer',
+                    subtitle: 'Highest reward of all four tiers',
+                    border: 'border-amber-400/50',
+                    accent: 'text-amber-300',
+                    inputKey: 'goldInput' as const,
+                    labelKey: 'goldLabel' as const,
+                    parsedVal: parsedTierDraftValues.goldRewardValue,
+                  },
+                ] as const
+              ).map((card) => (
+                <div
+                  key={card.tier}
+                  className={`rounded-xl border ${card.border} bg-[#060D1F] p-4 space-y-3`}
+                >
+                  <div>
+                    <div className={`text-sm font-bold ${card.accent}`}>{card.title}</div>
+                    <div className="text-[11px] text-slate-400">{card.subtitle}</div>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">
+                      Reward Amount (
+                      {tierRewardsDraft.rewardType === 'fixed_cash'
+                        ? tierRewardsDraft.currency
+                        : tierRewardsDraft.rewardType === 'percentage_bonus'
+                        ? '%'
+                        : 'XP'}
+                      )
+                    </label>
+                    <input
+                      type="number"
+                      step={tierRewardsDraft.rewardType === 'points_xp' ? '1' : '0.01'}
+                      min="0"
+                      value={tierRewardsDraft[card.inputKey]}
+                      disabled={!isSuperAdmin}
+                      onChange={(e) =>
+                        setTierRewardsDraft({
+                          ...tierRewardsDraft,
+                          [card.inputKey]: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#24385E] bg-[#0B152C] px-3 py-2 font-mono text-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Display Label</label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={tierRewardsDraft[card.labelKey]}
+                      disabled={!isSuperAdmin}
+                      onChange={(e) =>
+                        setTierRewardsDraft({
+                          ...tierRewardsDraft,
+                          [card.labelKey]: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-[#24385E] bg-[#0B152C] px-3 py-1.5 text-white"
+                    />
+                  </div>
+                  <div className="rounded-lg bg-[#0B152C] border border-[#1E3158] px-3 py-2 flex items-center justify-between">
+                    <span className="text-slate-400">Payout</span>
+                    <span className="font-mono font-bold text-emerald-300">
+                      {formatTierRewardValue(
+                        Number.isFinite(card.parsedVal) ? card.parsedVal : 0,
+                        tierRewardsDraft.rewardType,
+                        tierRewardsDraft.currency
+                      )}{' '}
+                      / {formatRewardFrequencyLabel(tierRewardsDraft.rewardFrequency)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Single Unified Save Button + Last Saved Metadata */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1E3158]">
+              <div className="text-[11px] text-slate-400">
+                Currently saved in Firestore:{' '}
+                <span className="text-slate-200 font-semibold">
+                  {formatRewardTypeLabel(savedTierRewardsConfig.rewardType)} ·{' '}
+                  {formatRewardFrequencyLabel(savedTierRewardsConfig.rewardFrequency)}
+                </span>{' '}
+                · Updated {formatDateTime(savedTierRewardsConfig.updatedAt)}
+              </div>
+              <button
+                type="submit"
+                disabled={!isSuperAdmin || saving || !parsedTierDraftValues.validation.valid}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-[#060D1F] hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'Saving Configuration...' : 'Save All Four Tier Reward Configurations'}
+              </button>
+            </div>
+          </form>
+
+          {/* Automated Customer Tier Reward Assignment Overview */}
+          <div className="rounded-2xl border border-[#1E3158] bg-[#0B152C] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Users className="h-4 w-4 text-amber-400" />
+                  Automated Customer Tier Reward Assignment ({members.length} Accounts)
+                </h3>
+                <p className="text-slate-400 mt-0.5">
+                  Each customer&apos;s applicable reward is automatically resolved from their current membership tier and the saved Firestore configuration. Changing a customer&apos;s tier immediately updates their reward.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {savedTierRewardsConfig.rewardFrequency === 'per_qualifying_event' && (
+                  <input
+                    type="text"
+                    value={adminEventRefInput}
+                    onChange={(e) => setAdminEventRefInput(e.target.value)}
+                    placeholder="Qualifying Event Ref (e.g. Q4_BONUS)"
+                    className="rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-1.5 text-white"
+                  />
+                )}
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+                  <input
+                    type="text"
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    placeholder="Filter customer..."
+                    className="rounded-lg border border-[#24385E] bg-[#060D1F] pl-8 pr-3 py-1.5 text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-[#0E1B36] text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2.5">Customer</th>
+                    <th className="px-3 py-2.5">Resolved Tier</th>
+                    <th className="px-3 py-2.5">Auto-Assigned Reward</th>
+                    <th className="px-3 py-2.5">Tier Rewards Earned (Credited / Pending)</th>
+                    <th className="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1E3158]">
+                  {members
+                    .filter((m) => {
+                      const q = memberSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        m.customerEmail.toLowerCase().includes(q) ||
+                        m.customerName.toLowerCase().includes(q) ||
+                        m.effectiveRewardTier.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((m) => {
+                      const assigned = computeTierRewardForCustomer({
+                        tier: m.effectiveRewardTier,
+                        config: savedTierRewardsConfig,
+                        qualifyingBaseCents: m.verifiedQualifyingCents,
+                      });
+                      const tierTone =
+                        m.effectiveRewardTier === 'GOLD'
+                          ? 'text-amber-300'
+                          : m.effectiveRewardTier === 'SILVER'
+                          ? 'text-sky-300'
+                          : m.effectiveRewardTier === 'BRONZE'
+                          ? 'text-orange-300'
+                          : 'text-slate-300';
+                      return (
+                        <tr key={m.uid}>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-white">{m.customerName}</div>
+                            <div className="text-[11px] text-slate-400">{m.customerEmail}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className={`font-bold ${tierTone}`}>{m.effectiveRewardTier}</span>
+                            <div className="text-[10px] text-slate-500">
+                              {formatTrustStatusLabel(m.status)}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono font-bold text-emerald-300">
+                            {formatTierRewardValue(
+                              assigned.configuredValue,
+                              savedTierRewardsConfig.rewardType,
+                              savedTierRewardsConfig.currency
+                            )}{' '}
+                            <span className="text-[10px] font-normal text-slate-400">
+                              ({formatRewardFrequencyLabel(savedTierRewardsConfig.rewardFrequency)})
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono">
+                            <span className="text-emerald-300">
+                              {formatCurrency(m.tierCashCreditedCents / 100)}
+                            </span>
+                            {' / '}
+                            <span className="text-amber-300">
+                              {formatCurrency(m.tierCashPendingCents / 100)}
+                            </span>
+                            <span className="text-slate-500 ml-1">({m.totalTierClaims}×)</span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                              {isSuperAdmin && (
+                                <button
+                                  type="button"
+                                  disabled={saving || !savedTierRewardsConfig.isEnabled}
+                                  onClick={() => void handleAdminIssueTierReward(m)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-bold text-[#060D1F] hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                                >
+                                  <Coins className="h-3.5 w-3.5" /> Issue Tier Reward
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMember(m);
+                                  setOverrideTier(
+                                    m.currentTier === 'GOLD'
+                                      ? 'GOLD'
+                                      : m.currentTier === 'SILVER'
+                                      ? 'SILVER'
+                                      : 'BRONZE'
+                                  );
+                                  setMemberReason('');
+                                }}
+                                className="rounded-lg border border-[#24385E] px-2.5 py-1.5 text-slate-200 hover:bg-white/5 cursor-pointer"
+                              >
+                                Manage Tier
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2528,8 +3611,8 @@ export function AdminTrustPremiumPanel({
             </div>
             <div className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-4">
               <div className="text-slate-400">Total Reward Activity</div>
-              <div className="font-mono text-xl font-bold text-sky-300 mt-1">
-                {checkIns.length} Check-Ins · {shakeEntries.length} Shakes
+              <div className="font-mono text-lg font-bold text-sky-300 mt-1">
+                {tierRewardClaims.length} Tier · {checkIns.length} Check-Ins · {shakeEntries.length} Shakes
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5">All historical records preserved</div>
             </div>
@@ -2543,18 +3626,21 @@ export function AdminTrustPremiumPanel({
                   Reward Transaction Ledger &amp; Financial Credit Authorization
                 </h3>
                 <p className="text-slate-400 mt-0.5">
-                  Authorize Daily Check-In and Daily Shake cash rewards to credit the customer&apos;s available cash balance atomically.
+                  Audit and authorize Tier-Based Customer Rewards, Daily Check-In, and Daily Shake credits with full tier, amount, date, and transaction reference records.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <select
                   value={rewardSourceFilter}
                   onChange={(e) =>
-                    setRewardSourceFilter(e.target.value as 'all' | 'daily_checkin' | 'daily_shake')
+                    setRewardSourceFilter(
+                      e.target.value as 'all' | 'tier_reward' | 'daily_checkin' | 'daily_shake'
+                    )
                   }
                   className="rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-1.5 text-white"
                 >
                   <option value="all">All Sources</option>
+                  <option value="tier_reward">Tier Customer Rewards</option>
                   <option value="daily_checkin">Daily Check-In</option>
                   <option value="daily_shake">Daily Shake</option>
                 </select>
@@ -2576,7 +3662,7 @@ export function AdminTrustPremiumPanel({
                   type="text"
                   value={rewardSearch}
                   onChange={(e) => setRewardSearch(e.target.value)}
-                  placeholder="Filter email or desc..."
+                  placeholder="Filter email, tier, ref..."
                   className="rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-1.5 text-white"
                 />
               </div>
@@ -2586,10 +3672,10 @@ export function AdminTrustPremiumPanel({
               <table className="w-full text-left">
                 <thead className="bg-[#0E1B36] text-slate-400">
                   <tr>
-                    <th className="px-3 py-2.5">Customer</th>
-                    <th className="px-3 py-2.5">Feature</th>
-                    <th className="px-3 py-2.5">Description</th>
-                    <th className="px-3 py-2.5">Cash Amount</th>
+                    <th className="px-3 py-2.5">Customer &amp; Date</th>
+                    <th className="px-3 py-2.5">Source / Tier</th>
+                    <th className="px-3 py-2.5">Reference &amp; Description</th>
+                    <th className="px-3 py-2.5">Reward Amount</th>
                     <th className="px-3 py-2.5">Status</th>
                     <th className="px-3 py-2.5 text-right">Authorization</th>
                   </tr>
@@ -2603,73 +3689,100 @@ export function AdminTrustPremiumPanel({
                       if (
                         q &&
                         !(t.customerEmail || '').toLowerCase().includes(q) &&
-                        !t.description.toLowerCase().includes(q)
+                        !t.description.toLowerCase().includes(q) &&
+                        !(t.customerTier || '').toLowerCase().includes(q) &&
+                        !(t.transactionReference || '').toLowerCase().includes(q)
                       ) {
                         return false;
                       }
                       return true;
                     })
                     .slice(0, 80)
-                    .map((txRow) => (
-                      <tr key={txRow.id}>
-                        <td className="px-3 py-2.5">
-                          <div className="font-semibold text-white">{txRow.customerEmail || txRow.userId}</div>
-                          <div className="text-[10px] text-slate-500">{formatDateTime(txRow.createdAt)}</div>
-                        </td>
-                        <td className="px-3 py-2.5 font-mono text-[11px] text-amber-300">
-                          {txRow.source === 'daily_shake' ? 'DAILY SHAKE' : 'DAILY CHECK-IN'}
-                        </td>
-                        <td className="px-3 py-2.5 text-slate-200 max-w-xs">{txRow.description}</td>
-                        <td className="px-3 py-2.5 font-mono font-bold text-emerald-300">
-                          {txRow.cashAmountCents > 0
-                            ? `+${formatCurrency(txRow.cashAmountCents / 100)}`
-                            : '$0.00'}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span
-                            className={`font-semibold ${
-                              txRow.creditStatus === 'credited'
-                                ? 'text-emerald-300'
-                                : txRow.creditStatus === 'pending_authorization'
-                                ? 'text-amber-300'
-                                : txRow.creditStatus === 'declined'
-                                ? 'text-rose-300'
-                                : 'text-slate-400'
-                            }`}
-                          >
-                            {txRow.creditStatus}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          {txRow.creditStatus === 'pending_authorization' &&
-                          txRow.cashAmountCents > 0 &&
-                          isSuperAdmin ? (
-                            <div className="inline-flex gap-1.5">
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() => void handleAuthorizeRewardCredit(txRow, 'credited')}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-bold text-[#060D1F] hover:bg-emerald-400 cursor-pointer"
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Authorize Credit
-                              </button>
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() => void handleAuthorizeRewardCredit(txRow, 'declined')}
-                                className="rounded-lg border border-rose-500/40 px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/10 cursor-pointer"
-                              >
-                                Decline
-                              </button>
+                    .map((txRow) => {
+                      const canAuthorize =
+                        txRow.creditStatus === 'pending_authorization' &&
+                        (txRow.cashAmountCents > 0 ||
+                          (txRow.rewardType === 'points_xp' && Number(txRow.rewardValue || 0) > 0)) &&
+                        isSuperAdmin;
+                      return (
+                        <tr key={txRow.id}>
+                          <td className="px-3 py-2.5">
+                            <div className="font-semibold text-white">{txRow.customerEmail || txRow.userId}</div>
+                            <div className="text-[10px] text-slate-500">{formatDateTime(txRow.createdAt)}</div>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-mono text-[11px] text-amber-300">
+                              {txRow.source === 'daily_shake'
+                                ? 'DAILY SHAKE'
+                                : txRow.source === 'tier_reward'
+                                ? 'TIER REWARD'
+                                : 'DAILY CHECK-IN'}
                             </div>
-                          ) : (
-                            <span className="text-[11px] text-slate-500">
-                              {txRow.creditedAt ? formatDateTime(txRow.creditedAt) : '—'}
+                            {txRow.customerTier && (
+                              <div className="text-[10px] font-bold text-sky-300 mt-0.5">
+                                {txRow.customerTier} TIER
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-200 max-w-xs">
+                            {txRow.transactionReference && (
+                              <div className="font-mono text-[10px] text-slate-400">
+                                Ref: {txRow.transactionReference}
+                              </div>
+                            )}
+                            <div>{txRow.description}</div>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono font-bold text-emerald-300">
+                            {txRow.rewardType === 'points_xp' && txRow.cashAmountCents === 0
+                              ? `+${Number(txRow.rewardValue || 0).toLocaleString()} XP`
+                              : txRow.cashAmountCents > 0
+                              ? `+${formatCurrency(txRow.cashAmountCents / 100)}`
+                              : '$0.00'}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span
+                              className={`font-semibold ${
+                                txRow.creditStatus === 'credited'
+                                  ? 'text-emerald-300'
+                                  : txRow.creditStatus === 'pending_authorization'
+                                  ? 'text-amber-300'
+                                  : txRow.creditStatus === 'declined'
+                                  ? 'text-rose-300'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {txRow.creditStatus}
                             </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            {canAuthorize ? (
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => void handleAuthorizeRewardCredit(txRow, 'credited')}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-bold text-[#060D1F] hover:bg-emerald-400 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Authorize Credit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => void handleAuthorizeRewardCredit(txRow, 'declined')}
+                                  className="rounded-lg border border-rose-500/40 px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">
+                                {txRow.creditedAt ? formatDateTime(txRow.creditedAt) : '—'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
               </table>
             </div>
@@ -2683,7 +3796,8 @@ export function AdminTrustPremiumPanel({
                 <thead className="bg-[#0E1B36] text-slate-400">
                   <tr>
                     <th className="px-3 py-2.5">Customer</th>
-                    <th className="px-3 py-2.5">Membership Tier</th>
+                    <th className="px-3 py-2.5">Effective Tier</th>
+                    <th className="px-3 py-2.5">Tier Rewards (Credited / Pending)</th>
                     <th className="px-3 py-2.5">Check-In Cash (Credited / Pending)</th>
                     <th className="px-3 py-2.5">Daily Shake Cash (Credited / Pending)</th>
                     <th className="px-3 py-2.5">Preserved XP</th>
@@ -2696,7 +3810,13 @@ export function AdminTrustPremiumPanel({
                         <div className="font-semibold text-white">{m.customerName}</div>
                         <div className="text-[11px] text-slate-400">{m.customerEmail}</div>
                       </td>
-                      <td className="px-3 py-2.5 font-bold text-amber-300">{m.currentTier}</td>
+                      <td className="px-3 py-2.5 font-bold text-amber-300">{m.effectiveRewardTier}</td>
+                      <td className="px-3 py-2.5 font-mono">
+                        <span className="text-emerald-300">{formatCurrency(m.tierCashCreditedCents / 100)}</span>
+                        {' / '}
+                        <span className="text-amber-300">{formatCurrency(m.tierCashPendingCents / 100)}</span>
+                        <span className="text-slate-500 ml-1">({m.totalTierClaims}×)</span>
+                      </td>
                       <td className="px-3 py-2.5 font-mono">
                         <span className="text-emerald-300">{formatCurrency(m.checkInCashCreditedCents / 100)}</span>
                         {' / '}

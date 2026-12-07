@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
+  Download,
   ExternalLink,
   Eye,
   FileCheck2,
@@ -112,7 +113,9 @@ import { AdminAICommandCentre } from './AdminAICommandCentre';
 import { AdminMediaBrandingManager } from './AdminMediaBrandingManager';
 import { AdminTranslationManager } from './AdminTranslationManager';
 import { AdminMarketIntelligenceManager } from './AdminMarketIntelligenceManager';
-import { getLanguageDisplayLabel } from '../lib/i18n';
+import { AdminNotificationCentre } from './AdminNotificationCentre';
+import { LanguageDropdown } from './LanguageDropdown';
+import { getLanguageDisplayLabel, getLanguageOption } from '../lib/i18n';
 
 interface AdminPortalProps {
   firebaseUser: User | null;
@@ -137,6 +140,7 @@ type AdminTab =
   | 'customers'
   | 'plans'
   | 'trust_premium'
+  | 'notifications'
   | 'media_branding'
   | 'market_centre'
   | 'languages'
@@ -260,6 +264,41 @@ export function AdminPortal({
   const [errMsg, setErrMsg] = useState('');
   const [bootstrapSyncReport, setBootstrapSyncReport] = useState<SuperAdminBootstrapSyncReport | null>(null);
   const [syncingBootstrap, setSyncingBootstrap] = useState(false);
+  const [exportingZip, setExportingZip] = useState(false);
+
+  const handleDownloadGitHubZip = async () => {
+    if (!firebaseUser) return;
+    setExportingZip(true);
+    setErrMsg('');
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const res = await fetch('/api/admin/export-github-zip', {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errJson?.error || `Export failed (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const fileCount = res.headers.get('X-Export-File-Count') || '';
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = 'orbitinvest-github-production.zip';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      setOkMsg(
+        `Downloaded clean GitHub deployment ZIP${fileCount ? ` (${fileCount} verified files, zero secrets)` : ''}.`
+      );
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Unable to download GitHub deployment ZIP.');
+    } finally {
+      setExportingZip(false);
+    }
+  };
 
   // Receipt modal
   const [receiptPreview, setReceiptPreview] = useState<{
@@ -866,6 +905,7 @@ export function AdminPortal({
             <OrbitInvestWordmark
               slotKey="logo_admin_portal"
               companyName={cms.getText('brand.company.name', 'ORBITINVEST')}
+              size="lg"
             />
             <button
               type="button"
@@ -1108,6 +1148,7 @@ export function AdminPortal({
     { id: 'customers', cmsKey: 'admin.nav.customers', label: cms.getText('admin.nav.customers', 'Customers'), icon: Users },
     { id: 'plans', cmsKey: 'admin.nav.plans', label: cms.getText('admin.nav.plans', 'Plans & Strategies'), icon: Layers },
     { id: 'trust_premium', cmsKey: 'admin.nav.trust_premium', label: cms.getText('admin.nav.trust_premium', 'Trust Premium & XP'), icon: Award },
+    { id: 'notifications', cmsKey: 'admin.nav.notifications', label: cms.getText('admin.nav.notifications', 'Notifications'), icon: Bell },
     { id: 'media_branding', cmsKey: 'admin.nav.media_branding', label: cms.getText('admin.nav.media_branding', 'Media & Branding Manager'), icon: ImageIcon },
     { id: 'market_centre', cmsKey: 'admin.nav.market_centre', label: cms.getText('admin.nav.market_centre', 'Market Intelligence Centre'), icon: Activity },
     { id: 'languages', cmsKey: 'admin.nav.languages', label: cms.getText('admin.nav.languages', 'Languages & Translation'), icon: Languages },
@@ -1130,6 +1171,7 @@ export function AdminPortal({
           <OrbitInvestWordmark
             slotKey="logo_admin_portal"
             companyName={cms.getText('brand.company.name', 'ORBITINVEST')}
+            size="md"
           />
           <span
             data-cms-key="admin.header.super_badge"
@@ -1163,14 +1205,29 @@ export function AdminPortal({
             </span>
           </button>
           {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={onToggleVisualEditor}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
-            >
-              <MousePointer2 className="h-3.5 w-3.5" /> Visual Editor
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={exportingZip}
+                onClick={() => void handleDownloadGitHubZip()}
+                title="Download clean secret-free ZIP archive ready for GitHub and Render"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">
+                  {exportingZip ? 'Packaging ZIP...' : 'Export GitHub ZIP'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleVisualEditor}
+                className="hidden md:inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/20"
+              >
+                <MousePointer2 className="h-3.5 w-3.5" /> Visual Editor
+              </button>
+            </>
           )}
+          <LanguageDropdown variant="dark" compact />
           <button
             type="button"
             onClick={onBackHome}
@@ -1602,7 +1659,14 @@ export function AdminPortal({
                         const gate = evaluateCustomerWithdrawalAccessGate({
                           investments: custInvs,
                           withdrawalAccessApproved: u.withdrawalAccessApproved,
+                          withdrawalApprovedAt: u.withdrawalApprovedAt,
+                          withdrawalApprovedBy: u.withdrawalApprovedBy,
                         });
+                        const approverLabel = u.withdrawalAccessUpdatedBy
+                          ? firebaseUser?.uid === u.withdrawalAccessUpdatedBy && firebaseUser.email
+                            ? firebaseUser.email
+                            : u.withdrawalAccessUpdatedBy
+                          : null;
                         return (
                           <tr key={u.uid}>
                             <td className="px-4 py-3">
@@ -1619,27 +1683,39 @@ export function AdminPortal({
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                    gate.gateStatus === 'approved'
+                                    gate.gateStatus === 'eligible'
                                       ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                      : gate.gateStatus === 'awaiting_admin_approval'
-                                        ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
-                                        : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
+                                      : gate.gateStatus === 'approved_awaiting_maturity'
+                                        ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                                        : gate.gateStatus === 'matured_awaiting_admin_approval'
+                                          ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                                          : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
                                   }`}
                                 >
-                                  {gate.gateStatus === 'approved'
-                                    ? 'Withdrawal Unlocked'
-                                    : gate.gateStatus === 'awaiting_admin_approval'
-                                      ? 'Matured · Awaiting Approval'
-                                      : u.withdrawalAccessApproved
-                                        ? 'Pre-Approved · Not Matured'
-                                        : 'Not Matured'}
+                                  {gate.gateStatus === 'eligible'
+                                    ? 'Eligible · Unlocked'
+                                    : gate.gateStatus === 'approved_awaiting_maturity'
+                                      ? 'Approved · Awaiting Maturity'
+                                      : gate.gateStatus === 'matured_awaiting_admin_approval'
+                                        ? 'Matured · Awaiting Approval'
+                                        : 'Not Approved · Not Matured'}
                                 </span>
                               </div>
                               <div className="mt-1 text-[10px] text-slate-400">
                                 {gate.maturedInvestments.length} matured · {gate.activeUnmaturedInvestments.length} active · Admin:{' '}
                                 <span className={u.withdrawalAccessApproved ? 'text-emerald-300 font-semibold' : 'text-slate-300'}>
-                                  {u.withdrawalAccessApproved ? 'Approved' : 'Disabled'}
+                                  {u.withdrawalAccessApproved ? 'Approved' : 'Not Approved'}
                                 </span>
+                                {gate.nextMaturityAt ? ` · Next maturity ${formatDateTime(gate.nextMaturityAt)}` : ''}
+                              </div>
+                              {u.withdrawalAccessUpdatedAt && (
+                                <div className="mt-0.5 text-[10px] text-slate-500">
+                                  {u.withdrawalAccessApproved ? 'Approved' : 'Updated'} {formatDateTime(u.withdrawalAccessUpdatedAt)}
+                                  {approverLabel ? ` by ${approverLabel}` : ''}
+                                </div>
+                              )}
+                              <div className="mt-0.5 text-[10px] text-slate-400 max-w-xs leading-snug">
+                                {gate.eligibilityReason}
                               </div>
                             </td>
                             <td className="px-4 py-3 font-bold text-emerald-300">{formatCurrency(centsToDollars(u.availableCents))}</td>
@@ -1665,13 +1741,17 @@ export function AdminPortal({
                                         setErrMsg('');
                                         try {
                                           const nextApproved = !u.withdrawalAccessApproved;
-                                          await superAdminSetCustomerWithdrawalAccess({
+                                          const result = await superAdminSetCustomerWithdrawalAccess({
                                             adminUid: firebaseUser.uid,
                                             userId: u.uid,
                                             approved: nextApproved,
                                           });
                                           setOkMsg(
-                                            `Withdrawal access ${nextApproved ? 'enabled' : 'disabled'} individually for ${u.email}.`
+                                            nextApproved
+                                              ? result.eligibilityStatus === 'eligible'
+                                                ? `Withdrawal access approved and unlocked for ${u.email}.`
+                                                : `Withdrawal access approved for ${u.email}. Customer will see "Withdrawal Access Approved — Awaiting Investment Maturity" until maturity.`
+                                              : `Withdrawal approval revoked for ${u.email}.`
                                           );
                                           await loadAll();
                                         } catch (err) {
@@ -1690,7 +1770,7 @@ export function AdminPortal({
                                           : 'bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30 border border-emerald-400/30'
                                       }`}
                                     >
-                                      {u.withdrawalAccessApproved ? 'Disable Withdrawal' : 'Enable Withdrawal'}
+                                      {u.withdrawalAccessApproved ? 'Revoke Approval' : 'Approve Withdrawal'}
                                     </button>
                                     <button
                                       type="button"
@@ -1779,7 +1859,7 @@ export function AdminPortal({
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-bold text-white">Investment Plans (SpaceX Private Equity, Tesla Public Stock & 8 Strategies)</h2>
+                  <h2 className="text-lg font-bold text-white">Investment Plans (Tesla NASDAQ: TSLA, SpaceX NASDAQ: SPCX &amp; 8 Strategies)</h2>
                   <p className="text-xs text-slate-400">
                     Manage plan descriptions, limits, cycle durations, and management fees synced live to Homepage & Customer Dashboard.
                   </p>
@@ -1907,7 +1987,7 @@ export function AdminPortal({
                         <div>
                           <div className="font-bold text-white">{pr.name} ({pr.code})</div>
                           <div className="text-amber-300 mt-0.5">
-                            TSLA {(pr.tesla_bps / 100).toFixed(0)}% / SpaceX {(pr.spacex_bps / 100).toFixed(0)}%
+                            TSLA {(pr.tesla_bps / 100).toFixed(0)}% / SPCX {(pr.spacex_bps / 100).toFixed(0)}%
                           </div>
                           <div className="text-slate-400 mt-1">{pr.description}</div>
                         </div>
@@ -2057,6 +2137,20 @@ export function AdminPortal({
             <AdminTrustPremiumPanel adminUid={firebaseUser.uid} isSuperAdmin={isSuperAdmin} />
           )}
 
+          {/* TAB: NOTIFICATIONS MANAGEMENT CENTRE */}
+          {tab === 'notifications' && (
+            <AdminNotificationCentre
+              adminEmail={firebaseUser.email || firebaseUser.uid}
+              isSuperAdmin={isSuperAdmin}
+              customers={(snapshot?.users || []).map((u) => ({
+                uid: u.uid,
+                fullName: u.fullName,
+                email: u.email,
+                preferredLanguage: u.preferredLanguage,
+              }))}
+            />
+          )}
+
           {/* TAB: MEDIA & BRANDING MANAGER */}
           {tab === 'media_branding' && (
             <AdminMediaBrandingManager
@@ -2156,7 +2250,7 @@ export function AdminPortal({
                     <div>
                       <div className="font-bold text-white">Verified Corporate Status Policy</div>
                       <div className="text-slate-300 mt-0.5">
-                        Tesla, Inc. trades on <span className="font-mono text-emerald-300">NASDAQ: TSLA</span> (CIK 0001318605). SpaceX completed its IPO on June 12, 2026 at $135.00 (~$85.7B raised) and trades on <span className="font-mono text-amber-300">NASDAQ: SPCX</span> (CIK 0001181412) with historical pre-IPO rounds (Classifications A–E) archived for reference.
+                        Tesla, Inc. trades publicly on <span className="font-mono text-emerald-300">NASDAQ: TSLA</span> (CIK 0001318605). SpaceX became publicly traded on June 12, 2026 on <span className="font-mono text-amber-300">NASDAQ: SPCX (Nasdaq-100)</span>, offering Class A shares while Elon Musk retains roughly 82% of voting power via super-voting Class B shares (SEC CIK 0001181412), with 2026 updates covering its acquisition of xAI, upcoming lockup share releases, and reported merger discussions involving Tesla.
                       </div>
                     </div>
                   </div>
@@ -2175,7 +2269,7 @@ export function AdminPortal({
                           classificationLabel: `Classification ${newValuation.classificationCode}`,
                           title: newValuation.title.trim(),
                           valuationDisplay: newValuation.valuationDisplay.trim(),
-                          sharePriceDisplay: newValuation.sharePriceDisplay.trim() || 'Private Tender',
+                          sharePriceDisplay: newValuation.sharePriceDisplay.trim() || 'NASDAQ: SPCX',
                           valuationDate: newValuation.valuationDate,
                           roundName: newValuation.roundName.trim(),
                           notes: newValuation.notes.trim(),
@@ -2185,7 +2279,7 @@ export function AdminPortal({
                           publicationStatus: 'published',
                           isManualOverride: true,
                         });
-                        setOkMsg('SpaceX private valuation milestone published to Firestore.');
+                        setOkMsg('SpaceX (NASDAQ: SPCX) valuation milestone published to Firestore.');
                         setNewValuation({ ...newValuation, title: '', valuationDisplay: '', roundName: '', notes: '' });
                         await loadAll();
                       } catch (err) {
@@ -2196,7 +2290,7 @@ export function AdminPortal({
                     }}
                     className="rounded-2xl border border-[#1E3158] bg-[#0B152C] p-5 space-y-3"
                   >
-                    <h3 className="text-sm font-bold text-white">Add SpaceX Private Valuation Milestone (Classifications A–E)</h3>
+                    <h3 className="text-sm font-bold text-white">Add SpaceX (NASDAQ: SPCX) Valuation &amp; IPO Milestone (Classifications A–E)</h3>
                     <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       <select value={newValuation.classificationCode} onChange={(e) => setNewValuation({ ...newValuation, classificationCode: e.target.value as SpaceXClassificationCode })} className="rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 text-white">
                         {(['A', 'B', 'C', 'D', 'E'] as const).map((c) => <option key={c} value={c}>Classification {c}</option>)}
@@ -2589,12 +2683,14 @@ export function AdminPortal({
                 {/* Logo Upload + Broadcast Notification */}
                 <div className="space-y-5">
                   <div className="rounded-2xl border border-[#1E3158] bg-[#0B152C] p-5 space-y-3">
-                    <h4 className="text-sm font-bold text-white">Company Logo (publicLogos)</h4>
-                    {logoDataUrl && (
-                      <div className="rounded-xl bg-[#060D1F] border border-[#1E3158] p-3 flex justify-center">
-                        <SafeAssetImage src={logoDataUrl} alt="ORBITINVEST Logo" fallbackType="hero" className="h-14 object-contain" />
-                      </div>
-                    )}
+                    <h4 className="text-sm font-bold text-white">Company Logo (Official Asset)</h4>
+                    <div className="rounded-xl bg-[#060D1F] border border-[#1E3158] p-3 flex justify-center">
+                      <OrbitInvestWordmark
+                        slotKey="logo_main"
+                        companyName={cms.getText('brand.company.name', 'ORBITINVEST')}
+                        size="lg"
+                      />
+                    </div>
                     {isSuperAdmin && (
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="inline-flex items-center gap-2 rounded-lg border border-[#24385E] bg-[#060D1F] px-3 py-2 cursor-pointer hover:bg-white/5">
@@ -2749,7 +2845,7 @@ export function AdminPortal({
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
                             {tkt.adminReplyOriginal && tkt.adminReplyOriginal !== tkt.adminReply ? (
                               <>
-                                <div className="rounded-lg bg-[#0B152C] border border-[#1E3158] p-2.5 space-y-1">
+                                <div data-no-translate="true" className="rounded-lg bg-[#0B152C] border border-[#1E3158] p-2.5 space-y-1">
                                   <div className="text-[10px] font-bold uppercase text-slate-400">
                                     Original Admin Reply
                                   </div>
@@ -2757,7 +2853,7 @@ export function AdminPortal({
                                     {tkt.adminReplyOriginal}
                                   </div>
                                 </div>
-                                <div className="rounded-lg bg-emerald-950/25 border border-emerald-500/35 p-2.5 space-y-1">
+                                <div data-no-translate="true" className="rounded-lg bg-emerald-950/25 border border-emerald-500/35 p-2.5 space-y-1">
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-[10px] font-bold uppercase text-emerald-300">
                                       Delivered to Customer ({getLanguageDisplayLabel(tkt.adminReplyLanguage || tkt.customerLanguage || 'en')})
@@ -2769,7 +2865,7 @@ export function AdminPortal({
                                     )}
                                   </div>
                                   <div
-                                    dir={tkt.adminReplyLanguage === 'ar' ? 'rtl' : 'ltr'}
+                                    dir={getLanguageOption(tkt.adminReplyLanguage || tkt.customerLanguage || 'en').rtl ? 'rtl' : 'ltr'}
                                     className="text-emerald-100 whitespace-pre-wrap"
                                   >
                                     {tkt.adminReply}
@@ -2928,41 +3024,63 @@ export function AdminPortal({
               const gate = evaluateCustomerWithdrawalAccessGate({
                 investments: custInvs,
                 withdrawalAccessApproved: liveCustomer.withdrawalAccessApproved,
+                withdrawalApprovedAt: liveCustomer.withdrawalApprovedAt,
+                withdrawalApprovedBy: liveCustomer.withdrawalApprovedBy,
               });
+              const drawerApproverLabel = liveCustomer.withdrawalAccessUpdatedBy
+                ? firebaseUser?.uid === liveCustomer.withdrawalAccessUpdatedBy && firebaseUser.email
+                  ? firebaseUser.email
+                  : liveCustomer.withdrawalAccessUpdatedBy
+                : null;
               return (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#24385E] bg-[#060D1F] p-3.5">
-                  <div className="space-y-1">
+                  <div className="space-y-1.5 max-w-xl">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Individual Withdrawal Access Control
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          gate.gateStatus === 'approved'
+                          gate.gateStatus === 'eligible'
                             ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                            : gate.gateStatus === 'awaiting_admin_approval'
-                              ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
-                              : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
+                            : gate.gateStatus === 'approved_awaiting_maturity'
+                              ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                              : gate.gateStatus === 'matured_awaiting_admin_approval'
+                                ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30'
+                                : 'bg-slate-700/60 text-slate-300 border border-slate-600/50'
                         }`}
                       >
-                        {gate.gateStatus === 'approved'
-                          ? 'Unlocked (Matured + Super Admin Approved)'
-                          : gate.gateStatus === 'awaiting_admin_approval'
-                            ? 'Matured — Awaiting Super Admin Approval'
-                            : 'Investment Not Yet Matured'}
+                        {gate.gateStatus === 'eligible'
+                          ? 'Eligible (Matured + Super Admin Approved)'
+                          : gate.gateStatus === 'approved_awaiting_maturity'
+                            ? 'Approved — Awaiting Investment Maturity'
+                            : gate.gateStatus === 'matured_awaiting_admin_approval'
+                              ? 'Matured — Awaiting Super Admin Approval'
+                              : 'Not Approved & Not Matured'}
                       </span>
                       <span className="text-[11px] text-slate-400">
                         {gate.maturedInvestments.length} matured · {gate.activeUnmaturedInvestments.length} active
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      Super Admin Flag:{' '}
+                      Super Admin Approval:{' '}
                       <strong className={liveCustomer.withdrawalAccessApproved ? 'text-emerald-300' : 'text-amber-300'}>
-                        {liveCustomer.withdrawalAccessApproved ? 'Enabled for this customer' : 'Disabled'}
+                        {liveCustomer.withdrawalAccessApproved ? 'Approved' : 'Not Approved'}
                       </strong>
                       {liveCustomer.withdrawalAccessUpdatedAt
-                        ? ` · Updated ${formatDateTime(liveCustomer.withdrawalAccessUpdatedAt)}`
+                        ? ` · ${liveCustomer.withdrawalAccessApproved ? 'Approved' : 'Updated'} ${formatDateTime(liveCustomer.withdrawalAccessUpdatedAt)}`
                         : ''}
+                      {drawerApproverLabel ? ` by ${drawerApproverLabel}` : ''}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Maturity Status:{' '}
+                      <strong className={gate.hasMaturedInvestment ? 'text-emerald-300' : 'text-slate-200'}>
+                        {gate.hasMaturedInvestment ? 'Matured Investment Available' : 'Not Yet Matured'}
+                      </strong>
+                      {gate.nextMaturityAt ? ` · Next scheduled maturity: ${formatDateTime(gate.nextMaturityAt)}` : ''}
+                    </div>
+                    <div className="text-[11px] text-slate-300 leading-relaxed">
+                      Reason: {gate.eligibilityReason}
                     </div>
                   </div>
                   {isSuperAdmin && firebaseUser && (
@@ -2974,19 +3092,26 @@ export function AdminPortal({
                         setErrMsg('');
                         try {
                           const nextApproved = !liveCustomer.withdrawalAccessApproved;
-                          await superAdminSetCustomerWithdrawalAccess({
+                          const result = await superAdminSetCustomerWithdrawalAccess({
                             adminUid: firebaseUser.uid,
                             userId: liveCustomer.uid,
                             approved: nextApproved,
                           });
+                          const nowIso = new Date().toISOString();
                           setSelectedCustomer({
                             ...liveCustomer,
                             withdrawalAccessApproved: nextApproved,
-                            withdrawalAccessUpdatedAt: new Date().toISOString(),
+                            withdrawalApprovedAt: nextApproved ? nowIso : null,
+                            withdrawalApprovedBy: nextApproved ? firebaseUser.uid : null,
+                            withdrawalAccessUpdatedAt: nowIso,
                             withdrawalAccessUpdatedBy: firebaseUser.uid,
                           });
                           setOkMsg(
-                            `Withdrawal access ${nextApproved ? 'enabled' : 'disabled'} individually for ${liveCustomer.email}.`
+                            nextApproved
+                              ? result.eligibilityStatus === 'eligible'
+                                ? `Withdrawal access approved and unlocked for ${liveCustomer.email}.`
+                                : `Withdrawal access approved for ${liveCustomer.email}. Awaiting investment maturity.`
+                              : `Withdrawal approval revoked for ${liveCustomer.email}.`
                           );
                           await loadAll();
                         } catch (err) {
@@ -3006,8 +3131,8 @@ export function AdminPortal({
                       }`}
                     >
                       {liveCustomer.withdrawalAccessApproved
-                        ? 'Disable Withdrawal Access'
-                        : 'Enable Withdrawal Access'}
+                        ? 'Revoke Withdrawal Approval'
+                        : 'Approve Withdrawal Access'}
                     </button>
                   )}
                 </div>

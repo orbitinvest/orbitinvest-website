@@ -1,43 +1,27 @@
-import React, { useState } from 'react';
-import { ArrowRight, Layers, PieChart, ShieldAlert } from 'lucide-react';
-import { CombinedAllocationPresetRecord, InvestmentPlan, StrategyProfileRecord } from '../types';
-import { formatCurrency } from '../lib/api';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, PieChart, ShieldAlert } from 'lucide-react';
+import {
+  CombinedAllocationPresetRecord,
+  InvestmentPlan,
+  StrategyMarketFeedRecord,
+  StrategyProfileRecord,
+} from '../types';
+import { apiRequest, formatCurrency } from '../lib/api';
 import { getLocalizedPlanCopy, useI18n } from '../lib/i18n';
 import { useCms } from '../lib/cmsContext';
 import {
   TeslaLogo,
   SpaceXLogo,
-  StrategyVisualMark,
   SafeAssetImage,
   CmsOptionalBanner,
 } from './BrandMarks';
-
-function safeParseStrategyRules(jsonStr?: string): {
-  teslaPct?: number;
-  spacexPct?: number;
-  cashReservePct?: number;
-  maxSingleAssetPct?: number;
-  cadence?: string;
-} {
-  if (!jsonStr) return {};
-  try {
-    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
-    return {
-      teslaPct: typeof parsed.teslaPct === 'number' ? parsed.teslaPct : typeof parsed.tesla_bps === 'number' ? parsed.tesla_bps / 100 : undefined,
-      spacexPct: typeof parsed.spacexPct === 'number' ? parsed.spacexPct : typeof parsed.spacex_bps === 'number' ? parsed.spacex_bps / 100 : undefined,
-      cashReservePct: typeof parsed.cashReservePct === 'number' ? parsed.cashReservePct : typeof parsed.cash_reserve_bps === 'number' ? parsed.cash_reserve_bps / 100 : undefined,
-      maxSingleAssetPct: typeof parsed.maxSingleAssetPct === 'number' ? parsed.maxSingleAssetPct : undefined,
-      cadence: typeof parsed.cadence === 'string' ? parsed.cadence : undefined,
-    };
-  } catch {
-    return {};
-  }
-}
+import { StrategyReferenceCard } from './StrategyReferenceCard';
 
 export function OrderedCategoriesSection({
   plans,
   combinedPresets = [],
-  strategyProfiles = [],
+  strategyProfiles: _strategyProfiles = [],
+  strategyMarkets: initialStrategyMarkets,
   onSelectInvest,
   allowedCategories,
   singlePlanPerCategory = false,
@@ -45,6 +29,7 @@ export function OrderedCategoriesSection({
   plans: InvestmentPlan[];
   combinedPresets?: CombinedAllocationPresetRecord[];
   strategyProfiles?: StrategyProfileRecord[];
+  strategyMarkets?: Record<string, StrategyMarketFeedRecord>;
   onSelectInvest: (planCode: string, amount: number) => void;
   allowedCategories?: Array<'tesla' | 'spacex' | 'combined' | 'strategy'>;
   singlePlanPerCategory?: boolean;
@@ -61,6 +46,50 @@ export function OrderedCategoriesSection({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [selectedPresetCode, setSelectedPresetCode] = useState<string>('PRESET_50_50');
   const [customTeslaPct, setCustomTeslaPct] = useState<number>(50);
+  const [strategyMarkets, setStrategyMarkets] = useState<
+    Record<string, StrategyMarketFeedRecord>
+  >(initialStrategyMarkets || {});
+  const [loadingStrategyFeeds, setLoadingStrategyFeeds] = useState(false);
+
+  useEffect(() => {
+    if (initialStrategyMarkets && Object.keys(initialStrategyMarkets).length > 0) {
+      setStrategyMarkets((prev) => ({ ...prev, ...initialStrategyMarkets }));
+    }
+  }, [initialStrategyMarkets]);
+
+  const strategyAllowed = !allowedCategories || allowedCategories.includes('strategy');
+  const hasAnyLiveStrategyFeed = Object.values(strategyMarkets).some(
+    (feed) => (feed?.series?.length || 0) >= 2
+  );
+
+  useEffect(() => {
+    if (!strategyAllowed || hasAnyLiveStrategyFeed) return;
+    let active = true;
+    setLoadingStrategyFeeds(true);
+    apiRequest<{
+      ok?: boolean;
+      strategyMarkets?: Record<string, StrategyMarketFeedRecord>;
+      strategies?: Record<string, StrategyMarketFeedRecord>;
+    }>(
+      '/api/public/market/strategies',
+      { method: 'GET' }
+    )
+      .then((res) => {
+        const feeds = res?.strategyMarkets || res?.strategies;
+        if (active && feeds) {
+          setStrategyMarkets(feeds);
+        }
+      })
+      .catch(() => {
+        // Honest unavailable UI shown inside StrategyReferenceChart
+      })
+      .finally(() => {
+        if (active) setLoadingStrategyFeeds(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [strategyAllowed, hasAnyLiveStrategyFeed]);
 
   const isCategoryAllowed = (cat: 'tesla' | 'spacex' | 'combined' | 'strategy') =>
     !allowedCategories || allowedCategories.includes(cat);
@@ -81,7 +110,8 @@ export function OrderedCategoriesSection({
 
   const allTeslaPlans = sortedPlans.filter((p) => p.category_group === 'tesla');
   const teslaPlans = singlePlanPerCategory ? allTeslaPlans.slice(0, 1) : allTeslaPlans;
-  const spacexPlans = sortedPlans.filter((p) => p.category_group === 'spacex');
+  const allSpacexPlans = sortedPlans.filter((p) => p.category_group === 'spacex');
+  const spacexPlans = singlePlanPerCategory ? allSpacexPlans.slice(0, 1) : allSpacexPlans;
   const combinedPlans = sortedPlans.filter((p) => p.category_group === 'combined');
   const rawStrategyPlans = sortedPlans.filter((p) => p.category_group === 'strategy');
 
@@ -132,6 +162,18 @@ export function OrderedCategoriesSection({
   ) => {
     const amountVal = amounts[plan.code] ?? String(plan.min_amount);
     const copy = getLocalizedPlanCopy(plan, language);
+    const displayName =
+      kind === 'spacex' &&
+      (copy.name === 'SpaceX Orbital Mandate' ||
+        copy.name.toLowerCase().includes('private'))
+        ? 'SpaceX Equity Mandate'
+        : copy.name;
+    const displaySubtitle =
+      kind === 'spacex' &&
+      (copy.subtitle.toLowerCase().includes('private') || !copy.subtitle.includes('SPCX'))
+        ? 'Public Equity · NASDAQ: SPCX'
+        : copy.subtitle;
+    const companyLabel = kind === 'tesla' ? 'Tesla, Inc.' : 'SpaceX';
     const imageSrc =
       kind === 'tesla'
         ? '/assets/images/plan_tesla_mobility.jpg'
@@ -140,13 +182,14 @@ export function OrderedCategoriesSection({
     return (
       <article
         key={plan.id}
+        data-testid={`equity-mandate-${kind}`}
         className="rounded-xl border border-[#1E3158] bg-[#0B152C] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch shadow-lg"
       >
         <div className="lg:col-span-5 relative min-h-[240px]">
           <SafeAssetImage
             slotKey={kind === 'tesla' ? 'img_plan_tesla' : 'img_plan_spacex'}
             src={imageSrc}
-            alt={copy.name}
+            alt={displayName}
             fallbackType={kind}
             className="w-full h-full object-cover"
           />
@@ -161,9 +204,11 @@ export function OrderedCategoriesSection({
 
         <div className="lg:col-span-7 p-6 sm:p-7 flex flex-col justify-between space-y-5">
           <div>
-            <p className="text-xs font-medium text-amber-400 mb-1">{copy.subtitle}</p>
+            <p className="text-xs font-medium text-amber-400 mb-1">
+              {companyLabel} · {displaySubtitle}
+            </p>
             <h3 className="font-display text-xl sm:text-2xl font-bold text-white mb-2">
-              {copy.name}
+              {displayName}
             </h3>
             <p className="text-sm text-slate-300 leading-relaxed mb-3">{copy.description}</p>
             {copy.objective && (
@@ -212,7 +257,7 @@ export function OrderedCategoriesSection({
                   min={plan.min_amount}
                   max={plan.max_amount}
                   step="50"
-                  aria-label={`Investment amount for ${copy.name}`}
+                  aria-label={`Investment amount for ${displayName}`}
                   value={amountVal}
                   onChange={(e) => {
                     setAmounts((prev) => ({ ...prev, [plan.code]: e.target.value }));
@@ -551,122 +596,16 @@ export function OrderedCategoriesSection({
 
             <CmsOptionalBanner slotKey="img_plan_strategies" />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {orderedVisibleStrategyPlans.map((plan) => {
-                const amountVal = amounts[plan.code] ?? String(plan.min_amount);
-                const copy = getLocalizedPlanCopy(plan, language);
-                const profile = strategyProfiles.find((sp) => sp.plan_code === plan.code);
-                const rules = safeParseStrategyRules(profile?.allocation_rules_json);
-
-                return (
-                  <article
-                    key={plan.id}
-                    className="rounded-xl border border-[#1E3158] bg-[#0B152C] p-5 sm:p-6 flex flex-col justify-between space-y-4 hover:border-[#2E487D] transition-colors"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <StrategyVisualMark code={plan.code} />
-                        <div className="text-end">
-                          <span className="font-mono text-[11px] text-slate-400 block">
-                            {copy.duration_label}
-                          </span>
-                          {profile && (
-                            <span className="font-mono text-[10px] text-sky-300 block">
-                              #{profile.strategy_number} · {profile.rebalance_cadence}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div>
-                        <h4 className="font-display text-lg font-bold text-white">{copy.name}</h4>
-                        <p className="text-xs text-amber-300/90 mt-0.5">{copy.subtitle}</p>
-                      </div>
-
-                      <p className="text-xs text-slate-300 leading-relaxed">{copy.description}</p>
-
-                      <div className="space-y-1.5 text-xs bg-[#081125] p-3.5 rounded-lg border border-[#192A4D]">
-                        <p className="text-slate-200">
-                          <strong className="text-amber-300">{t('objectiveLabel')}:</strong>{' '}
-                          {profile?.objective_summary || copy.objective}
-                        </p>
-                        <p className="text-slate-400 leading-relaxed">{copy.explanation}</p>
-                        {profile && (
-                          <div className="pt-2 mt-2 border-t border-[#162647] flex flex-wrap items-center gap-3 text-[11px]">
-                            <span className="inline-flex items-center gap-1 text-slate-300">
-                              <Layers className="h-3 w-3 text-amber-400" />
-                              Rule: TSLA {rules.teslaPct ?? 50}% / SpaceX {rules.spacexPct ?? 50}%
-                              {(rules.cashReservePct ?? 0) > 0 ? ` / Reserve ${rules.cashReservePct}%` : ''}
-                            </span>
-                            <span className="text-slate-400">{profile.benchmark_note}</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-3 pt-2 border-t border-[#1E3158]">
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <div>
-                          <span className="text-slate-400 block">{t('minMaxLabel')}</span>
-                          <span className="font-mono tabular-nums text-white font-semibold">
-                            {formatCurrency(plan.min_amount)} – {formatCurrency(plan.max_amount)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block">{t('feeLabel')}</span>
-                          <span className="font-mono tabular-nums text-amber-300 font-semibold">
-                            {plan.fee_percent}%
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block">{t('riskLabel')}</span>
-                          <span className="text-slate-200 font-medium">{copy.risk_level}</span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2.5">
-                        <div className="relative flex-1">
-                          <span className="absolute start-3 top-1/2 -translate-y-1/2 font-mono text-xs text-slate-400">
-                            $
-                          </span>
-                          <input
-                            type="number"
-                            min={plan.min_amount}
-                            max={plan.max_amount}
-                            step="50"
-                            aria-label={`Amount for ${copy.name}`}
-                            value={amountVal}
-                            onChange={(e) => {
-                              setAmounts((prev) => ({ ...prev, [plan.code]: e.target.value }));
-                              setErrors((prev) => ({ ...prev, [plan.code]: '' }));
-                            }}
-                            className="w-full ps-7 pe-3 py-2 rounded-lg border border-[#24385E] bg-[#060D1F] font-mono tabular-nums text-xs text-white focus:outline-none focus:ring-2 focus:ring-amber-400"
-                          />
-                        </div>
-                        {investCtaLabel.trim() && (
-                          <button
-                            type="button"
-                            data-cms-key="visitor.opportunities.invest_cta"
-                            onClick={() => triggerInvest(plan)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-[#060D1F] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            {investCtaLabel}
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      {errors[plan.code] && (
-                        <p className="text-xs text-red-400">{errors[plan.code]}</p>
-                      )}
-
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        <strong className="text-slate-300">{t('riskDisclosureLabel')}:</strong>{' '}
-                        {copy.risk_disclosure}
-                      </p>
-                    </div>
-                  </article>
-                );
-              })}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {orderedVisibleStrategyPlans.map((plan) => (
+                <StrategyReferenceCard
+                  key={plan.id}
+                  plan={plan}
+                  feed={strategyMarkets[plan.code]}
+                  loadingFeed={loadingStrategyFeeds && !strategyMarkets[plan.code]?.series?.length}
+                  onSelectInvest={onSelectInvest}
+                />
+              ))}
             </div>
           </div>
         );
