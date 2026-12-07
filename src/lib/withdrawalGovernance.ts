@@ -22,6 +22,7 @@ export type WithdrawalBlockCode =
   | 'EMAIL_UNVERIFIED'
   | 'NEVER_INVESTED'
   | 'ACTIVE_INVESTMENTS_NOT_MATURED'
+  | 'APPROVED_AWAITING_MATURITY'
   | 'MATURED_AWAITING_SUPER_ADMIN_COMPLETION'
   | 'WITHDRAWAL_ACCESS_NOT_APPROVED'
   | 'INSUFFICIENT_UNRESERVED_CASH'
@@ -30,20 +31,33 @@ export type WithdrawalBlockCode =
   | 'DAILY_LIMIT_EXCEEDED'
   | 'MONTHLY_LIMIT_EXCEEDED';
 
-export type WithdrawalAccessGateStatus =
-  | 'not_matured'
-  | 'awaiting_admin_approval'
-  | 'approved';
+/**
+ * Single authoritative 4-state derived withdrawal eligibility status.
+ * Strictly separates Super Admin approval (`users/{uid}.withdrawalAccessApproved`)
+ * from investment maturity (`investments[].maturityTimestamp ?? maturityAt`).
+ */
+export type WithdrawalEligibilityStatus =
+  | 'not_approved_not_matured'
+  | 'approved_awaiting_maturity'
+  | 'matured_awaiting_admin_approval'
+  | 'eligible';
+
+export type WithdrawalAccessGateStatus = WithdrawalEligibilityStatus;
 
 export interface CustomerWithdrawalAccessGateResult {
+  withdrawalEligibilityStatus: WithdrawalEligibilityStatus;
   gateStatus: WithdrawalAccessGateStatus;
   canAccessWithdrawalDashboard: boolean;
   hasAnyInvestment: boolean;
   hasMaturedInvestment: boolean;
   withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt: string | null;
+  withdrawalApprovedBy: string | null;
   maturedInvestments: EvaluatedInvestmentItem[];
   activeUnmaturedInvestments: EvaluatedInvestmentItem[];
+  investmentMaturityDate: string | null;
   nextMaturityAt: string | null;
+  eligibilityReason: string;
 }
 
 export interface WithdrawalGovernanceCheck {
@@ -55,9 +69,15 @@ export interface WithdrawalGovernanceCheck {
 
 export interface WithdrawalGovernanceEvaluation {
   eligible: boolean;
+  withdrawalEligibilityStatus: WithdrawalEligibilityStatus;
   gateStatus: WithdrawalAccessGateStatus;
   withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt: string | null;
+  withdrawalApprovedBy: string | null;
   hasMaturedInvestment: boolean;
+  investmentMaturityDate: string | null;
+  nextMaturityAt: string | null;
+  eligibilityReason: string;
   blockCode: WithdrawalBlockCode | null;
   blockingMessage: string | null;
   reasons: string[];
@@ -114,10 +134,21 @@ export function canSuperAdminCompleteInvestment(
 export function evaluateCustomerWithdrawalAccessGate(params: {
   investments: GovernedInvestmentInput[];
   withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt?: string | null;
+  withdrawalApprovedBy?: string | null;
   nowMs?: number;
 }): CustomerWithdrawalAccessGateResult {
   const nowMs = params.nowMs ?? Date.now();
   const withdrawalAccessApproved = params.withdrawalAccessApproved === true;
+  const withdrawalApprovedAt =
+    withdrawalAccessApproved && params.withdrawalApprovedAt
+      ? params.withdrawalApprovedAt
+      : null;
+  const withdrawalApprovedBy =
+    withdrawalAccessApproved && params.withdrawalApprovedBy
+      ? params.withdrawalApprovedBy
+      : null;
+
   const maturedInvestments: EvaluatedInvestmentItem[] = [];
   const activeUnmaturedInvestments: EvaluatedInvestmentItem[] = [];
 
@@ -157,29 +188,58 @@ export function evaluateCustomerWithdrawalAccessGate(params: {
   const hasAnyInvestment = params.investments.length > 0;
   const hasMaturedInvestment = maturedInvestments.length > 0;
 
-  let gateStatus: WithdrawalAccessGateStatus = 'not_matured';
-  if (!hasMaturedInvestment) {
-    gateStatus = 'not_matured';
-  } else if (!withdrawalAccessApproved) {
-    gateStatus = 'awaiting_admin_approval';
-  } else {
-    gateStatus = 'approved';
-  }
-
   const upcomingMaturities = activeUnmaturedInvestments
     .map((i) => i.maturityAt)
     .filter((m): m is string => Boolean(m && Number.isFinite(Date.parse(m))))
     .sort((a, b) => Date.parse(a) - Date.parse(b));
 
+  const maturedMaturities = maturedInvestments
+    .map((i) => i.maturityAt)
+    .filter((m): m is string => Boolean(m && Number.isFinite(Date.parse(m))))
+    .sort((a, b) => Date.parse(b) - Date.parse(a));
+
+  const nextMaturityAt = upcomingMaturities[0] || null;
+  const investmentMaturityDate = nextMaturityAt || maturedMaturities[0] || null;
+
+  let withdrawalEligibilityStatus: WithdrawalEligibilityStatus;
+  let eligibilityReason: string;
+
+  if (withdrawalAccessApproved && hasMaturedInvestment) {
+    withdrawalEligibilityStatus = 'eligible';
+    eligibilityReason =
+      'Eligible: Super Admin withdrawal access is approved and a qualifying investment has reached maturity.';
+  } else if (withdrawalAccessApproved && !hasMaturedInvestment) {
+    withdrawalEligibilityStatus = 'approved_awaiting_maturity';
+    eligibilityReason = nextMaturityAt
+      ? `Withdrawal Access Approved — Awaiting Investment Maturity (scheduled maturity: ${nextMaturityAt.slice(0, 10)}).`
+      : hasAnyInvestment
+        ? 'Withdrawal Access Approved — Awaiting Investment Maturity.'
+        : 'Withdrawal Access Approved — Awaiting a qualifying matured investment before withdrawal requests can be submitted.';
+  } else if (!withdrawalAccessApproved && hasMaturedInvestment) {
+    withdrawalEligibilityStatus = 'matured_awaiting_admin_approval';
+    eligibilityReason =
+      'Investment matured, but withdrawal access is awaiting Super Admin approval.';
+  } else {
+    withdrawalEligibilityStatus = 'not_approved_not_matured';
+    eligibilityReason = nextMaturityAt
+      ? `Not eligible: awaiting Super Admin withdrawal approval and investment maturity (scheduled maturity: ${nextMaturityAt.slice(0, 10)}).`
+      : 'Not eligible: awaiting Super Admin withdrawal approval and a qualifying matured investment.';
+  }
+
   return {
-    gateStatus,
-    canAccessWithdrawalDashboard: gateStatus === 'approved',
+    withdrawalEligibilityStatus,
+    gateStatus: withdrawalEligibilityStatus,
+    canAccessWithdrawalDashboard: withdrawalEligibilityStatus === 'eligible',
     hasAnyInvestment,
     hasMaturedInvestment,
     withdrawalAccessApproved,
+    withdrawalApprovedAt,
+    withdrawalApprovedBy,
     maturedInvestments,
     activeUnmaturedInvestments,
-    nextMaturityAt: upcomingMaturities[0] || null,
+    investmentMaturityDate,
+    nextMaturityAt,
+    eligibilityReason,
   };
 }
 
@@ -187,6 +247,8 @@ export function evaluateStrictWithdrawalGovernance(params: {
   accountStatus: 'active' | 'suspended';
   emailVerified: boolean;
   withdrawalAccessApproved?: boolean;
+  withdrawalApprovedAt?: string | null;
+  withdrawalApprovedBy?: string | null;
   availableCashCents: number;
   reservedCashCents: number;
   requestedAmountCents: number;
@@ -209,6 +271,8 @@ export function evaluateStrictWithdrawalGovernance(params: {
   const gate = evaluateCustomerWithdrawalAccessGate({
     investments: params.investments,
     withdrawalAccessApproved,
+    withdrawalApprovedAt: params.withdrawalApprovedAt,
+    withdrawalApprovedBy: params.withdrawalApprovedBy,
     nowMs,
   });
 
@@ -262,20 +326,26 @@ export function evaluateStrictWithdrawalGovernance(params: {
     recordBlock('EMAIL_UNVERIFIED', 'Please verify your email address before requesting a withdrawal.');
   }
 
-  // 3. Investment Maturity Check
+  // 3. Investment Maturity Check (evaluated independently of Super Admin approval)
   let maturityDetail = '';
   if (!gate.hasAnyInvestment) {
-    maturityDetail =
-      'Your investment has not yet reached its scheduled maturity date.';
+    maturityDetail = 'No qualifying matured investment is recorded on your account yet.';
     recordBlock(
-      'NEVER_INVESTED',
-      'Your investment has not yet reached its scheduled maturity date. Therefore, you are not currently eligible to request a withdrawal.'
+      withdrawalAccessApproved ? 'APPROVED_AWAITING_MATURITY' : 'NEVER_INVESTED',
+      withdrawalAccessApproved
+        ? 'Withdrawal Access Approved — Awaiting Investment Maturity. A qualifying investment must reach its scheduled maturity date before you can submit a withdrawal request.'
+        : 'Your investment has not yet reached its scheduled maturity date, and withdrawal access requires Super Admin approval.'
     );
   } else if (!gate.hasMaturedInvestment) {
-    maturityDetail = `${activeUnmatured.length} active investment plan(s) have not yet reached maturity.`;
+    const maturitySuffix = gate.nextMaturityAt
+      ? ` Next scheduled maturity: ${gate.nextMaturityAt.slice(0, 10)}.`
+      : '';
+    maturityDetail = `${activeUnmatured.length} active investment plan(s) have not yet reached maturity.${maturitySuffix}`;
     recordBlock(
-      'ACTIVE_INVESTMENTS_NOT_MATURED',
-      'Your investment has not yet reached its scheduled maturity date. Therefore, you are not currently eligible to request a withdrawal.'
+      withdrawalAccessApproved ? 'APPROVED_AWAITING_MATURITY' : 'ACTIVE_INVESTMENTS_NOT_MATURED',
+      withdrawalAccessApproved
+        ? `Withdrawal Access Approved — Awaiting Investment Maturity. ORBITINVEST Administration has approved your withdrawal access, but you must wait until your investment reaches its scheduled maturity date${gate.nextMaturityAt ? ` (${gate.nextMaturityAt.slice(0, 10)})` : ''} before submitting a withdrawal request.`
+        : `Your investment has not yet reached its scheduled maturity date${gate.nextMaturityAt ? ` (${gate.nextMaturityAt.slice(0, 10)})` : ''}, and withdrawal access is awaiting Super Admin approval.`
     );
   } else {
     maturityDetail = `${gate.maturedInvestments.length} investment plan(s) have completed their maturity period.`;
@@ -287,19 +357,21 @@ export function evaluateStrictWithdrawalGovernance(params: {
     detail: maturityDetail,
   });
 
-  // 4. Individual Super Admin Withdrawal Authorization
+  // 4. Individual Super Admin Withdrawal Authorization (evaluated independently of maturity)
   checks.push({
     key: 'super_admin_withdrawal_approval',
     label: 'ORBITINVEST Super Admin Withdrawal Approval',
-    passed: gate.hasMaturedInvestment && withdrawalAccessApproved,
+    passed: withdrawalAccessApproved,
     detail: withdrawalAccessApproved
-      ? 'Withdrawal access has been personally approved by ORBITINVEST Administration.'
+      ? 'Withdrawal access has been approved by ORBITINVEST Administration.'
       : 'Your account is currently awaiting withdrawal authorization from ORBITINVEST Administration.',
   });
-  if (gate.hasMaturedInvestment && !withdrawalAccessApproved) {
+  if (!withdrawalAccessApproved) {
     recordBlock(
       'WITHDRAWAL_ACCESS_NOT_APPROVED',
-      'Your investment period has been completed. Your account is currently awaiting withdrawal authorization from ORBITINVEST Administration.'
+      gate.hasMaturedInvestment
+        ? 'Your investment period has been completed. Your account is currently awaiting withdrawal authorization from ORBITINVEST Administration.'
+        : 'Withdrawal access is awaiting Super Admin approval, and your investment has not yet reached its scheduled maturity date.'
     );
   }
 
@@ -367,9 +439,15 @@ export function evaluateStrictWithdrawalGovernance(params: {
 
   return {
     eligible: reasons.length === 0,
+    withdrawalEligibilityStatus: gate.withdrawalEligibilityStatus,
     gateStatus: gate.gateStatus,
     withdrawalAccessApproved,
+    withdrawalApprovedAt: gate.withdrawalApprovedAt,
+    withdrawalApprovedBy: gate.withdrawalApprovedBy,
     hasMaturedInvestment: gate.hasMaturedInvestment,
+    investmentMaturityDate: gate.investmentMaturityDate,
+    nextMaturityAt: gate.nextMaturityAt,
+    eligibilityReason: gate.eligibilityReason,
     blockCode,
     blockingMessage,
     reasons,

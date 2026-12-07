@@ -128,6 +128,9 @@ export const MEDIA_CATEGORY_LABELS: Record<MediaSlotCategory, string> = {
   promotions: 'Promotional Sections',
 };
 
+export const OFFICIAL_ORBITINVEST_LOGO_SRC =
+  '/assets/aistudio/file_00000000167c8210828eaf2ed1ab5c8a_e3d10431.png';
+
 export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
   // 1. LOGOS & BRANDING
   {
@@ -137,15 +140,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Primary ORBITINVEST brand logo rendered in the top visitor homepage navigation bar.',
     surface: 'visitor',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Main Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
   {
@@ -155,15 +158,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Brand logo shown in the visitor website footer. Independent from the header logo.',
     surface: 'visitor',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Footer Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
   {
@@ -173,15 +176,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Logo displayed in the authenticated investor dashboard sidebar and mobile top bar.',
     surface: 'customer',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Dashboard Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
   {
@@ -191,15 +194,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Branding emblem displayed at the top of the Investor Sign-In modal.',
     surface: 'auth',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Sign In Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
   {
@@ -209,15 +212,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Branding emblem displayed at the top of the Create Account / Registration modal.',
     surface: 'auth',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Registration Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
   {
@@ -227,15 +230,15 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     description: 'Branding logo shown on the Administrator Security Gate and Admin Portal header.',
     surface: 'admin',
     slotKind: 'logo',
-    defaultSrc: null,
-    defaultAlt: 'ORBITINVEST Admin Portal Logo',
+    defaultSrc: OFFICIAL_ORBITINVEST_LOGO_SRC,
+    defaultAlt: 'ORBITINVEST — Invest · Grow · Prosper',
     defaultEnabled: true,
-    recommendedSize: '256 × 256 px (PNG/SVG/WEBP)',
+    recommendedSize: '1536 × 1024 px (3:2 PNG)',
     defaultSettings: {
       ...DEFAULT_MEDIA_DISPLAY_SETTINGS,
       fit: 'contain',
       overlayOpacity: 0,
-      borderRadius: 'md',
+      borderRadius: 'none',
     },
   },
 
@@ -385,7 +388,7 @@ export const MEDIA_SLOT_REGISTRY: MediaSlotDefinition[] = [
     surface: 'visitor',
     slotKind: 'image',
     defaultSrc: '/assets/images/plan_spacex_aerospace.jpg',
-    defaultAlt: 'SpaceX Orbital Aerospace Private Mandate',
+    defaultAlt: 'SpaceX (NASDAQ: SPCX) Aerospace Equity Mandate',
     defaultEnabled: true,
     recommendedSize: '1200 × 700 px (JPG/WEBP)',
     defaultSettings: {
@@ -728,10 +731,8 @@ export function resolveMediaSlot(
   const enabled = activeConfig ? Boolean(activeConfig.enabled) : def ? def.defaultEnabled : true;
   const customUrl = activeConfig?.imageUrl && isSafeMediaUrl(activeConfig.imageUrl) ? activeConfig.imageUrl : null;
   const defaultSrc =
-    fallbackSrcOverride !== undefined
-      ? fallbackSrcOverride && isSafeMediaUrl(fallbackSrcOverride)
-        ? fallbackSrcOverride
-        : null
+    fallbackSrcOverride && isSafeMediaUrl(fallbackSrcOverride)
+      ? fallbackSrcOverride
       : def?.defaultSrc || null;
 
   const src = enabled ? customUrl || defaultSrc : null;

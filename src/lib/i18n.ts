@@ -21,16 +21,32 @@ export interface LanguageOption {
 
 export const SUPPORTED_LANGUAGES: LanguageOption[] = [
   { code: 'en', nativeName: 'English', englishName: 'English' },
-  { code: 'fr', nativeName: 'Français', englishName: 'French' },
   { code: 'es', nativeName: 'Español', englishName: 'Spanish' },
-  { code: 'pt', nativeName: 'Português', englishName: 'Portuguese' },
+  { code: 'fr', nativeName: 'Français', englishName: 'French' },
   { code: 'de', nativeName: 'Deutsch', englishName: 'German' },
-  { code: 'ar', nativeName: 'العربية', englishName: 'Arabic', rtl: true },
-  { code: 'zh-CN', nativeName: '中文 (简体)', englishName: 'Chinese (Simplified)' },
+  { code: 'pt', nativeName: 'Português', englishName: 'Portuguese' },
+  { code: 'ru', nativeName: 'Русский', englishName: 'Russian' },
+  { code: 'it', nativeName: 'Italiano', englishName: 'Italian' },
+  { code: 'nl', nativeName: 'Nederlands', englishName: 'Dutch' },
+  { code: 'pl', nativeName: 'Polski', englishName: 'Polish' },
+  { code: 'uk', nativeName: 'Українська', englishName: 'Ukrainian' },
+  { code: 'zh-CN', nativeName: '中文（简体）', englishName: 'Mandarin Chinese' },
   { code: 'hi', nativeName: 'हिन्दी', englishName: 'Hindi' },
-  { code: 'yo', nativeName: 'Yorùbá', englishName: 'Yoruba' },
-  { code: 'ha', nativeName: 'Hausa', englishName: 'Hausa' },
-  { code: 'ig', nativeName: 'Igbo', englishName: 'Igbo' },
+  { code: 'bn', nativeName: 'বাংলা', englishName: 'Bengali' },
+  { code: 'ur', nativeName: 'اردو', englishName: 'Urdu', rtl: true },
+  { code: 'ja', nativeName: '日本語', englishName: 'Japanese' },
+  { code: 'id', nativeName: 'Bahasa Indonesia', englishName: 'Indonesian' },
+  { code: 'vi', nativeName: 'Tiếng Việt', englishName: 'Vietnamese' },
+  { code: 'ko', nativeName: '한국어', englishName: 'Korean' },
+  { code: 'th', nativeName: 'ไทย', englishName: 'Thai' },
+  { code: 'tr', nativeName: 'Türkçe', englishName: 'Turkish' },
+  { code: 'ar', nativeName: 'العربية', englishName: 'Arabic', rtl: true },
+  { code: 'fa', nativeName: 'فارسی', englishName: 'Persian (Farsi)', rtl: true },
+  { code: 'he', nativeName: 'עברית', englishName: 'Hebrew', rtl: true },
+  { code: 'sw', nativeName: 'Kiswahili', englishName: 'Swahili' },
+  { code: 'am', nativeName: 'አማርኛ', englishName: 'Amharic' },
+  { code: 'ta', nativeName: 'தமிழ்', englishName: 'Tamil' },
+  { code: 'ms', nativeName: 'Bahasa Melayu', englishName: 'Malay' },
 ];
 
 export const VALID_LANGUAGES = new Set<LanguageCode>(SUPPORTED_LANGUAGES.map((l) => l.code));
@@ -56,11 +72,98 @@ export async function loadLocaleModule(lang: LanguageCode): Promise<LocaleModule
   if (localeCache[lang]) {
     return localeCache[lang]!;
   }
-  const mod: LocaleModule = { strings: EN, plans: EN_PLANS };
+  let mod: LocaleModule;
+  try {
+    switch (lang) {
+      case 'es':
+        mod = (await import('./locales/es')).default;
+        break;
+      case 'fr':
+        mod = (await import('./locales/fr')).default;
+        break;
+      case 'de':
+        mod = (await import('./locales/de')).default;
+        break;
+      case 'pt':
+        mod = (await import('./locales/pt')).default;
+        break;
+      case 'ru':
+        mod = (await import('./locales/ru')).default;
+        break;
+      case 'it':
+        mod = (await import('./locales/it')).default;
+        break;
+      case 'nl':
+        mod = (await import('./locales/nl')).default;
+        break;
+      case 'pl':
+        mod = (await import('./locales/pl')).default;
+        break;
+      case 'uk':
+        mod = (await import('./locales/uk')).default;
+        break;
+      case 'zh-CN':
+        mod = (await import('./locales/zh-CN')).default;
+        break;
+      case 'hi':
+        mod = (await import('./locales/hi')).default;
+        break;
+      case 'bn':
+        mod = (await import('./locales/bn')).default;
+        break;
+      case 'ur':
+        mod = (await import('./locales/ur')).default;
+        break;
+      case 'ja':
+        mod = (await import('./locales/ja')).default;
+        break;
+      case 'id':
+        mod = (await import('./locales/id')).default;
+        break;
+      case 'vi':
+        mod = (await import('./locales/vi')).default;
+        break;
+      case 'ko':
+        mod = (await import('./locales/ko')).default;
+        break;
+      case 'th':
+        mod = (await import('./locales/th')).default;
+        break;
+      case 'tr':
+        mod = (await import('./locales/tr')).default;
+        break;
+      case 'ar':
+        mod = (await import('./locales/ar')).default;
+        break;
+      case 'fa':
+        mod = (await import('./locales/fa')).default;
+        break;
+      case 'he':
+        mod = (await import('./locales/he')).default;
+        break;
+      case 'sw':
+        mod = (await import('./locales/sw')).default;
+        break;
+      case 'am':
+        mod = (await import('./locales/am')).default;
+        break;
+      case 'ta':
+        mod = (await import('./locales/ta')).default;
+        break;
+      case 'ms':
+        mod = (await import('./locales/ms')).default;
+        break;
+      case 'en':
+      default:
+        mod = { strings: EN, plans: EN_PLANS };
+        break;
+    }
+  } catch {
+    mod = { strings: EN, plans: EN_PLANS };
+  }
   localeCache[lang] = mod;
   return mod;
 }
-
 
 export function getLocalizedPlanCopy(
   plan: InvestmentPlan,
@@ -84,9 +187,11 @@ function detectInitialLanguage(): LanguageCode {
   if (typeof window !== 'undefined') {
     const saved = window.localStorage.getItem(STORAGE_KEY) as LanguageCode | null;
     if (saved && VALID_LANGUAGES.has(saved)) return saved;
-    const browser = navigator.language || 'en';
-    if (browser.toLowerCase().startsWith('zh')) return 'zh-CN';
-    const short = browser.split('-')[0].toLowerCase() as LanguageCode;
+    const browser = (navigator.language || 'en').toLowerCase();
+    if (browser.startsWith('zh')) return 'zh-CN';
+    if (browser.startsWith('iw')) return 'he';
+    if (browser.startsWith('in')) return 'id';
+    const short = browser.split('-')[0] as LanguageCode;
     if (VALID_LANGUAGES.has(short)) return short;
   }
   return 'en';
@@ -192,7 +297,7 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [language]);
 
-  const isRtl = language === 'ar';
+  const isRtl = Boolean(getLanguageOption(language).rtl);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {

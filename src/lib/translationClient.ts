@@ -65,17 +65,35 @@ export interface TranslationLogDoc {
 
 export const ALL_LANGUAGE_CODES: LanguageCode[] = [
   'en',
-  'fr',
   'es',
-  'pt',
+  'fr',
   'de',
-  'ar',
+  'pt',
+  'ru',
+  'it',
+  'nl',
+  'pl',
+  'uk',
   'zh-CN',
   'hi',
-  'yo',
-  'ha',
-  'ig',
+  'bn',
+  'ur',
+  'ja',
+  'id',
+  'vi',
+  'ko',
+  'th',
+  'tr',
+  'ar',
+  'fa',
+  'he',
+  'sw',
+  'am',
+  'ta',
+  'ms',
 ];
+
+const LEGACY_EXCLUDED_CODES = new Set(['ha', 'yo', 'ig']);
 
 export const DEFAULT_LANGUAGE_SETTINGS: LanguageSettingsDoc = {
   id: 'default',
@@ -90,6 +108,12 @@ export const DEFAULT_LANGUAGE_SETTINGS: LanguageSettingsDoc = {
 
 function sanitizeLanguageCodeList(raw: unknown): LanguageCode[] {
   if (!Array.isArray(raw)) return [...ALL_LANGUAGE_CODES];
+  // If a legacy pre-expansion settings document still references excluded codes,
+  // automatically upgrade the enabled set to all 27 approved languages.
+  const hasLegacyExcluded = raw.some((c) => typeof c === 'string' && LEGACY_EXCLUDED_CODES.has(c));
+  if (hasLegacyExcluded) {
+    return [...ALL_LANGUAGE_CODES];
+  }
   const valid = new Set<LanguageCode>(ALL_LANGUAGE_CODES);
   const filtered = raw.filter((c): c is LanguageCode => typeof c === 'string' && valid.has(c as LanguageCode));
   if (!filtered.includes('en')) {

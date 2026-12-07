@@ -100,10 +100,10 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   logo_filename: null,
   hero_title: 'Invest · Grow · Prosper across Tesla, SpaceX, and structured investment strategies.',
   hero_subtitle:
-    'ORBITINVEST connects independent market research, SEC EDGAR filings, and verified portfolio administration across publicly traded Tesla (NASDAQ: TSLA), SpaceX (NASDAQ: SPCX), and eight structured investment strategies.',
+    'ORBITINVEST connects independent market research, SEC EDGAR filings, and verified portfolio administration across publicly traded Tesla (NASDAQ: TSLA), SpaceX (NASDAQ: SPCX · Nasdaq-100, IPO June 12, 2026), and eight structured investment strategies.',
   about_title: 'Independent research, transparent custody, and structured portfolio discipline.',
   about_body:
-    'ORBITINVEST is an independent investment intelligence and portfolio administration platform providing verified deposit accounting across publicly traded Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX, IPO June 12, 2026), plus eight distinct allocation strategies.',
+    'ORBITINVEST is an independent investment intelligence and portfolio administration platform providing verified deposit accounting across publicly traded Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100), plus eight distinct allocation strategies.',
   support_email: 'support@orbitinvest.online',
   support_phone: '+1 (212) 555-0194',
   support_hours: 'Mon–Fri, 08:00–18:00 EST',
@@ -156,15 +156,15 @@ export const DEFAULT_PLANS: InvestmentPlan[] = [
   {
     id: 2,
     code: 'OMP',
-    name: 'SpaceX Orbital Mandate',
-    subtitle: 'NASDAQ: SPCX · Orbital Launch & Starlink Infrastructure',
+    name: 'SpaceX Equity Mandate',
+    subtitle: 'Public Equity · NASDAQ: SPCX',
     category_group: 'spacex',
     sort_order: 2,
     description:
-      'Public-equity mandate tracking SpaceX (NASDAQ: SPCX, IPO June 12, 2026 at $135.00) across Falcon orbital launch cadence, Starlink broadband, and Starship development.',
-    objective: 'Multi-quarter aerospace and satellite infrastructure exposure.',
+      'Structured public-equity allocation focused on SpaceX (NASDAQ: SPCX · Nasdaq-100, IPO June 12, 2026 Class A shares) across reusable Falcon orbital launch systems, Starlink global satellite broadband, Starship heavy-lift infrastructure, and its 2026 acquisition of xAI.',
+    objective: 'Long-term equity participation in orbital launch systems, global satellite broadband, and AI-integrated aerospace infrastructure.',
     explanation:
-      'SpaceX went public on NASDAQ under ticker SPCX on June 12, 2026 ($135.00 IPO price, ~$85.7B raised). Performance tracking aligns with verified market pricing and administrator ledger accounting.',
+      'SpaceX became a publicly traded company on June 12, 2026 on the Nasdaq under ticker SPCX (part of the Nasdaq-100), offering Class A shares while Elon Musk retains roughly 82% of voting power through super-voting Class B shares. Valuations reflect verified NASDAQ: SPCX market performance and SEC disclosures rather than fixed guarantees.',
     min_amount: 1000,
     max_amount: 500000,
     duration_days: 180,
@@ -172,23 +172,23 @@ export const DEFAULT_PLANS: InvestmentPlan[] = [
     fee_percent: 2.0,
     risk_level: 'High',
     risk_disclosure:
-      'Aerospace and satellite equity carries market volatility, launch execution risk, and capital-intensive program cycles.',
-    terms_summary: 'Verified settlement required prior to mandate activation.',
+      'Public aerospace equity (NASDAQ: SPCX) carries market volatility, launch execution risk, upcoming lockup share release dynamics, dual-class governance concentration, and capital-intensive program cycles.',
+    terms_summary: 'Super Admin-verified deposit settlement. 2.0% management fee.',
     is_active: 1,
   },
   {
     id: 3,
     code: 'CMBX',
-    name: 'Combined Tesla + SpaceX Dual Equity Mandate',
+    name: 'Combined Tesla + SpaceX Dual Mandate',
     subtitle: 'NASDAQ: TSLA + NASDAQ: SPCX · Weighted Dual Portfolio',
     category_group: 'combined',
     sort_order: 3,
     description:
-      'Unified dual-sleeve portfolio allocating verified capital across publicly traded Tesla, Inc. (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX) under preset (50/50, 60/40, 70/30) or custom institutional weights.',
+      'Unified dual-equity portfolio allocating verified capital across publicly traded Tesla, Inc. (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100) under preset (50/50, 60/40, 70/30) or custom institutional weights.',
     objective:
-      'Simultaneous exposure to electric mobility/energy and orbital launch/Starlink infrastructure with exact penny & basis-point accounting.',
+      'Simultaneous public-equity exposure to electric mobility/energy (TSLA) and orbital launch/Starlink/xAI infrastructure (SPCX) with exact penny & basis-point accounting.',
     explanation:
-      'Capital splits atomically by integer basis points (100% = 10,000 bps) across the TSLA sleeve and SPCX sleeve with separate holding tracking and ledger auditability.',
+      'Capital splits atomically by integer basis points (100% = 10,000 bps) across the NASDAQ: TSLA and NASDAQ: SPCX public equity sleeves with separate holding tracking and ledger auditability.',
     min_amount: 1000,
     max_amount: 1000000,
     duration_days: 180,
@@ -196,7 +196,7 @@ export const DEFAULT_PLANS: InvestmentPlan[] = [
     fee_percent: 1.6,
     risk_level: 'High',
     risk_disclosure:
-      'Dual concentration in Tesla and SpaceX carries sector correlation, macroeconomic rate sensitivity, and private-liquidity risk.',
+      'Dual concentration in Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX) carries sector correlation, macroeconomic rate sensitivity, lockup release volatility, and equity market risk.',
     terms_summary:
       'Supports 50/50, 60/40, 70/30, and custom splits totaling 100%. 1.6% combined management fee.',
     is_active: 1,
@@ -326,7 +326,7 @@ export const DEFAULT_PLANS: InvestmentPlan[] = [
       'Strict portfolio weighting framework capping individual allocations by fixed percentage budgets.',
     objective: 'Enforce disciplined position sizing and prevent over-concentration.',
     explanation:
-      'Assigns explicit target bands (e.g., 40% public equity, 35% private aerospace, 25% reserve) to maintain balanced risk exposure.',
+      'Assigns explicit target bands (e.g., 40% NASDAQ: TSLA, 35% NASDAQ: SPCX aerospace equity, 25% reserve) to maintain balanced risk exposure.',
     min_amount: 500,
     max_amount: 250000,
     duration_days: 180,
@@ -369,10 +369,10 @@ export const DEFAULT_PLANS: InvestmentPlan[] = [
     category_group: 'strategy',
     sort_order: 11,
     description:
-      'Blended exposure spanning publicly traded electric mobility, private orbital aerospace, and liquid capital reserves.',
+      'Blended exposure spanning publicly traded electric mobility (NASDAQ: TSLA), orbital aerospace & Starlink (NASDAQ: SPCX), and liquid capital reserves.',
     objective: 'Reduce single-company dependency through balanced asset class dispersion.',
     explanation:
-      'Combines public equity liquidity, private aerospace growth research, and treasury-style cash buffers in one framework.',
+      'Combines Tesla mobility/energy equity, SpaceX (NASDAQ: SPCX) orbital aerospace & xAI growth exposure, and treasury-style cash buffers in one framework.',
     min_amount: 750,
     max_amount: 500000,
     duration_days: 240,
@@ -397,7 +397,7 @@ export const DEFAULT_COMBINED_PRESETS: CombinedAllocationPresetRecord[] = [
     fee_bps: 160,
     min_amount_cents: 100000,
     max_amount_cents: 100000000,
-    description: 'Equal 50/50 capital weighting across NASDAQ: TSLA and NASDAQ: SPCX.',
+    description: 'Equal 50/50 capital weighting across publicly traded NASDAQ: TSLA and NASDAQ: SPCX (Nasdaq-100).',
     is_active: 1,
     sort_order: 1,
   },
@@ -412,7 +412,7 @@ export const DEFAULT_COMBINED_PRESETS: CombinedAllocationPresetRecord[] = [
     min_amount_cents: 100000,
     max_amount_cents: 100000000,
     description:
-      'Overweights liquid electric mobility & storage (NASDAQ: TSLA) at 60% with 40% private aerospace exposure (SpaceX).',
+      'Overweights electric mobility & storage (NASDAQ: TSLA) at 60% with 40% public aerospace & Starlink exposure (NASDAQ: SPCX).',
     is_active: 1,
     sort_order: 2,
   },
@@ -427,7 +427,7 @@ export const DEFAULT_COMBINED_PRESETS: CombinedAllocationPresetRecord[] = [
     min_amount_cents: 100000,
     max_amount_cents: 100000000,
     description:
-      '70% anchor weighting in Tesla (NASDAQ: TSLA) with 30% private aerospace growth allocation in SpaceX.',
+      '70% anchor weighting in Tesla (NASDAQ: TSLA) with 30% aerospace growth allocation in SpaceX (NASDAQ: SPCX).',
     is_active: 1,
     sort_order: 3,
   },
@@ -512,7 +512,6 @@ export async function loadPublicBootstrapState(): Promise<PublicBootstrapState> 
     stratSnap,
     pmSnap,
     bankSnap,
-    cryptoDocSnaps,
     siteContentSnap,
     siteFeaturesSnap,
     siteMediaSlotsSnap,
@@ -535,48 +534,64 @@ export async function loadPublicBootstrapState(): Promise<PublicBootstrapState> 
       loadErrors.push(`bankDepositAccounts: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }),
-    Promise.all(
-      CRYPTO_NETWORK_IDS.map(async (networkId) => {
-        try {
-          const snap = await getDoc(doc(db, 'cryptoDepositNetworks', networkId));
-          return snap.exists() ? snap : null;
-        } catch {
-          // Expected PERMISSION_DENIED when a network is disabled or uninitialized in Firestore
-          return null;
-        }
-      })
-    ),
     getDocs(query(collection(db, 'siteContent'), where('isPublished', '==', true))).catch(() => null),
     getDocs(collection(db, 'siteFeatures')).catch(() => null),
     getDocs(collection(db, 'siteMediaSlots')).catch(() => null),
   ]);
 
+  // Only read cryptoDepositNetworks documents that are explicitly enabled in paymentMethods,
+  // avoiding Firestore HTTP 403 PERMISSION_DENIED errors on disabled/unconfigured network docs.
+  const enabledCryptoNetworkIds: CryptoNetworkDocId[] = [];
+  if (pmSnap && !pmSnap.empty) {
+    const pmEnabledById = new Map<string, boolean>();
+    pmSnap.docs.forEach((snap) => {
+      pmEnabledById.set(snap.id, snap.data()?.isEnabled === true);
+    });
+    if (pmEnabledById.get('bitcoin') === true) enabledCryptoNetworkIds.push('BTC_MAINNET');
+    if (pmEnabledById.get('usdt_trc20') === true) enabledCryptoNetworkIds.push('USDT_TRC20');
+    if (pmEnabledById.get('usdt_erc20') === true) enabledCryptoNetworkIds.push('USDT_ERC20');
+    if (pmEnabledById.get('usdt_bep20') === true) enabledCryptoNetworkIds.push('USDT_BEP20');
+  }
+
+  const cryptoDocSnaps =
+    enabledCryptoNetworkIds.length > 0
+      ? await Promise.all(
+          enabledCryptoNetworkIds.map(async (networkId) => {
+            try {
+              const snap = await getDoc(doc(db, 'cryptoDepositNetworks', networkId));
+              return snap.exists() ? snap : null;
+            } catch {
+              return null;
+            }
+          })
+        )
+      : [];
+
   let settings = { ...DEFAULT_PLATFORM_SETTINGS };
-  let logoDataUrl: string | null = null;
+  const logoDataUrl: string | null = null;
   if (settingsSnap && settingsSnap.exists()) {
     const d = settingsSnap.data();
+    const cleanPrivateCopy = (val: string, fallback: string) =>
+      /privately\s+held/i.test(val) ? fallback : val;
     settings = {
       company_name: String(d.companyName || DEFAULT_PLATFORM_SETTINGS.company_name),
       tagline: String(d.tagline || DEFAULT_PLATFORM_SETTINGS.tagline),
-      logo_filename: typeof d.logoId === 'string' ? d.logoId : null,
+      logo_filename: null,
       hero_title: String(d.heroTitle || DEFAULT_PLATFORM_SETTINGS.hero_title),
-      hero_subtitle: String(d.heroSubtitle || DEFAULT_PLATFORM_SETTINGS.hero_subtitle),
+      hero_subtitle: cleanPrivateCopy(
+        String(d.heroSubtitle || DEFAULT_PLATFORM_SETTINGS.hero_subtitle),
+        DEFAULT_PLATFORM_SETTINGS.hero_subtitle
+      ),
       about_title: String(d.aboutTitle || DEFAULT_PLATFORM_SETTINGS.about_title),
-      about_body: String(d.aboutBody || DEFAULT_PLATFORM_SETTINGS.about_body),
+      about_body: cleanPrivateCopy(
+        String(d.aboutBody || DEFAULT_PLATFORM_SETTINGS.about_body),
+        DEFAULT_PLATFORM_SETTINGS.about_body
+      ),
       support_email: String(d.supportEmail || DEFAULT_PLATFORM_SETTINGS.support_email),
       support_phone: String(d.supportPhone || DEFAULT_PLATFORM_SETTINGS.support_phone),
       support_hours: String(d.supportHours || DEFAULT_PLATFORM_SETTINGS.support_hours),
       office_address: String(d.officeAddress || DEFAULT_PLATFORM_SETTINGS.office_address),
     };
-    if (d.logoId) {
-      const logoDoc = await getDoc(doc(db, 'publicLogos', String(d.logoId))).catch(() => null);
-      if (logoDoc && logoDoc.exists()) {
-        const ld = logoDoc.data();
-        if (ld.dataBase64 && ld.mimeType) {
-          logoDataUrl = `data:${ld.mimeType};base64,${ld.dataBase64}`;
-        }
-      }
-    }
   }
 
   let plans: InvestmentPlan[] = DEFAULT_PLANS;
@@ -585,31 +600,52 @@ export async function loadPublicBootstrapState(): Promise<PublicBootstrapState> 
       .map((snap, idx) => {
         const d = snap.data();
         const code = String(d.code || snap.id);
-        // Normalize legacy pre-IPO SpaceX labels to NASDAQ: SPCX
+        const defaultPlan = DEFAULT_PLANS.find((p) => p.code === code);
+        // Normalize any legacy "Privately Held" SpaceX strings to accurate NASDAQ: SPCX public listing copy
+        const rawName = String(d.name || code);
         const rawSubtitle = String(d.subtitle || '');
         const rawDesc = String(d.description || '');
         const rawExp = String(d.explanation || '');
+        const rawRisk = String(d.riskDisclosure || '');
+        const isStalePrivate = (txt: string) =>
+          /privately\s+held|not\s+publicly\s+listed|private\s+aerospace|private\s+spacex|private-market/i.test(txt);
         return {
           id: idx + 1,
           code,
-          name: String(d.name || code),
-          subtitle: rawSubtitle
-            .replace(/Private\s+Aerospace\s*·\s*Privately\s+Held/gi, 'NASDAQ: SPCX · Aerospace & Starlink')
-            .replace(/Private\s+SpaceX/gi, 'NASDAQ: SPCX'),
+          name:
+            isStalePrivate(rawName) && defaultPlan
+              ? defaultPlan.name
+              : rawName.replace(/Private Aerospace Mandate/gi, 'Equity Mandate'),
+          subtitle:
+            isStalePrivate(rawSubtitle) && defaultPlan
+              ? defaultPlan.subtitle
+              : rawSubtitle
+                  .replace(/Private\s+Aerospace\s*·\s*Privately\s+Held/gi, 'Public Equity · NASDAQ: SPCX')
+                  .replace(/Private\s+SpaceX/gi, 'NASDAQ: SPCX'),
           category_group: (d.categoryGroup || 'strategy') as InvestmentPlan['category_group'],
           sort_order: Number(d.sortOrder ?? idx + 1),
-          description: rawDesc
-            .replace(/privately\s+held\s+SpaceX/gi, 'SpaceX (NASDAQ: SPCX)')
-            .replace(/Private\s+SpaceX/gi, 'NASDAQ: SPCX'),
+          description:
+            isStalePrivate(rawDesc) && defaultPlan
+              ? defaultPlan.description
+              : rawDesc
+                  .replace(/privately\s+held\s+SpaceX/gi, 'SpaceX (NASDAQ: SPCX · Nasdaq-100)')
+                  .replace(/private\s+orbital\s+aerospace/gi, 'orbital aerospace & Starlink (NASDAQ: SPCX)'),
           objective: String(d.objective || ''),
-          explanation: rawExp.replace(/and\s+private\s+SpaceX\s+sleeves/gi, 'and NASDAQ: SPCX sleeves'),
+          explanation:
+            isStalePrivate(rawExp) && defaultPlan
+              ? defaultPlan.explanation
+              : rawExp
+                  .replace(/private\s+SpaceX\s+sleeves?/gi, 'NASDAQ: SPCX public equity sleeve')
+                  .replace(/privately\s+held\s+SpaceX/gi, 'SpaceX (NASDAQ: SPCX · Nasdaq-100)')
+                  .replace(/private\s+aerospace/gi, 'NASDAQ: SPCX aerospace equity'),
           min_amount: Math.round(Number(d.minAmountCents || 50000) / 100),
           max_amount: Math.round(Number(d.maxAmountCents || 10000000) / 100),
           duration_days: Number(d.durationDays ?? 90),
           duration_label: String(d.durationLabel || '90 Days'),
           fee_percent: Number(d.feeBps ?? 150) / 100,
           risk_level: String(d.riskLevel || 'High'),
-          risk_disclosure: String(d.riskDisclosure || ''),
+          risk_disclosure:
+            isStalePrivate(rawRisk) && defaultPlan ? defaultPlan.risk_disclosure : rawRisk,
           terms_summary: String(d.termsSummary || ''),
           is_active: d.isActive === false ? 0 : 1,
         };
@@ -633,7 +669,8 @@ export async function loadPublicBootstrapState(): Promise<PublicBootstrapState> 
           min_amount_cents: Number(d.minAmountCents ?? 100000),
           max_amount_cents: Number(d.maxAmountCents ?? 100000000),
           description: String(d.description || '')
-            .replace(/privately\s+held\s+SpaceX/gi, 'NASDAQ: SPCX')
+            .replace(/privately\s+held\s+SpaceX/gi, 'NASDAQ: SPCX (Nasdaq-100)')
+            .replace(/private\s+aerospace/gi, 'public aerospace (NASDAQ: SPCX)')
             .replace(/\(SpaceX Private\)/gi, '(NASDAQ: SPCX)'),
           is_active: d.isActive === false ? 0 : 1,
           sort_order: Number(d.sortOrder ?? idx + 1),
@@ -655,7 +692,7 @@ export async function loadPublicBootstrapState(): Promise<PublicBootstrapState> 
           strategy_type: String(d.strategyType || ''),
           objective_summary: String(d.objectiveSummary || ''),
           rebalance_cadence: String(d.rebalanceCadence || ''),
-          benchmark_note: String(d.benchmarkNote || '').replace(/SPCX/g, 'SpaceX'),
+          benchmark_note: String(d.benchmarkNote || '').replace(/SpaceX\s*\(Private\)/gi, 'NASDAQ: SPCX'),
           allocation_rules_json: JSON.stringify(d.allocationRules || {}),
           plan_name: plan?.name,
           subtitle: plan?.subtitle,
@@ -1275,7 +1312,7 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
       return ops;
     }),
 
-    // 6. Company Profiles (ensure SpaceX stays private)
+    // 6. Company Profiles (ensure SpaceX reflects June 12, 2026 Nasdaq IPO — NASDAQ: SPCX · Nasdaq-100)
     runSection('companyProfiles', async (batch) => {
       const spacexProfileRef = doc(db, 'companyProfiles', 'spacex');
       const spacexSnap = await getDoc(spacexProfileRef);
@@ -1290,7 +1327,7 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
         id: 'spacex',
         name: 'Space Exploration Technologies Corp. (SpaceX)',
         listingStatus: 'public',
-        tickerOrStatus: 'NASDAQ: SPCX',
+        tickerOrStatus: 'NASDAQ: SPCX · Nasdaq-100',
         ipoSymbol: 'SPCX',
         ipoExchange: 'NASDAQ',
         cik: '0001181412',
@@ -1298,11 +1335,11 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
         foundedYear: '2002',
         leadership: 'Elon Musk (CEO & Chief Engineer), Gwynne Shotwell (President & COO)',
         summary:
-          'SpaceX designs, manufactures, and launches advanced rockets and spacecraft, operating reusable Falcon launch systems, Dragon crew/cargo missions, Starlink satellite broadband, and Starship. SpaceX went public on NASDAQ under ticker SPCX on June 12, 2026 at $135.00 per share (~$85.7B gross proceeds).',
+          'SpaceX became a publicly traded company on June 12, 2026, trading on the Nasdaq under ticker symbol SPCX (part of the Nasdaq-100) following a record-setting initial public offering of Class A shares. SpaceX operates reusable Falcon launch systems, Dragon crew/cargo missions, Starlink satellite broadband, Starship super-heavy lift vehicles, and xAI following its earlier 2026 acquisition.',
         operationsOverview:
-          'Key operational programs include commercial & NASA orbital launch services, global Starlink satellite internet constellation operations, and Starship super-heavy lift commercialization.',
+          'Publicly listed aerospace, satellite broadband, and AI infrastructure leader (NASDAQ: SPCX). Recent 2026 developments include its acquisition of xAI, upcoming lockup share releases, and reported merger discussions involving Tesla.',
         disclosureNote:
-          'SpaceX (NASDAQ: SPCX) completed its initial public offering on June 12, 2026 at $135.00 per share (~$85.7B gross proceeds). Historical pre-IPO funding rounds are archived separately for reference.',
+          'SpaceX trades publicly on Nasdaq (NASDAQ: SPCX, Nasdaq-100; IPO June 12, 2026; SEC CIK 0001181412). Public investors trade Class A shares while Elon Musk holds a major ownership stake and retains roughly 82% of voting power through super-voting Class B shares.',
         publicationStatus: 'published',
         updatedAt: nowIso,
       });
@@ -1413,12 +1450,12 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
         {
           id: 'EDU_PUBLIC_VS_PRIVATE',
           code: 'EDU_PUBLIC_VS_PRIVATE',
-          title: 'Public Equity (TSLA) vs. Private Aerospace Exposure (SpaceX)',
+          title: 'Dual-Class Governance & Public Equity Structure (TSLA & SPCX)',
           category: 'Market Structure',
           summary:
-            'Understand SEC 10-K/10-Q disclosures versus private tender valuation rounds and liquidity horizons.',
+            'Understand Nasdaq-100 public equity disclosures, SpaceX Class A vs. super-voting Class B shares, and post-IPO lockup releases.',
           contentBody:
-            'Publicly traded equities such as Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX, listed June 12, 2026) clear against exchange market quotes and official SEC filings with strict custody reconciliation.',
+            'Both Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100, IPO June 12, 2026) trade publicly on Nasdaq with SEC filings. SpaceX public investors trade Class A shares while Elon Musk retains roughly 82% of voting power via super-voting Class B shares, alongside 2026 updates covering its xAI acquisition, upcoming lockup share releases, and reported merger discussions involving Tesla.',
           durationMinutes: 4,
           xpReward: 50,
           sortOrder: 1,
@@ -1440,21 +1477,69 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
 
       const tpCfgRef = doc(db, 'trustPremiumConfig', 'default');
       const shakeCfgRef = doc(db, 'dailyShakeConfig', 'default');
+      const tierRewardsCfgRef = doc(db, 'customerRewardsConfig', 'default');
+      const notifSettingsRef = doc(db, 'notificationSettings', 'default');
       const [
         tpCfgSnap,
         shakeCfgSnap,
+        tierRewardsCfgSnap,
+        notifSettingsSnap,
         existingBenefitsSnap,
         existingLessonsSnap,
         existingCampaignsSnap,
       ] = await Promise.all([
         getDoc(tpCfgRef),
         getDoc(shakeCfgRef),
+        getDoc(tierRewardsCfgRef),
+        getDoc(notifSettingsRef),
         getDocs(collection(db, 'trustPremiumBenefits')),
         getDocs(collection(db, 'trustPremiumLessons')),
         getDocs(collection(db, 'trustPremiumCampaigns')),
       ]);
 
       let ops = 0;
+      if (!notifSettingsSnap.exists()) {
+        batch.set(notifSettingsRef, {
+          id: 'default',
+          inAppEnabled: true,
+          emailEnabled: true,
+          pushEnabled: true,
+          maxEmailRetries: 3,
+          financialEnabled: true,
+          securityEnabled: true,
+          rewardsEnabled: true,
+          investmentsEnabled: true,
+          supportEnabled: true,
+          accountEnabled: true,
+          announcementsEnabled: true,
+          updatedBy: 'system',
+          updatedAt: nowIso,
+        });
+        ops++;
+      }
+
+      if (!tierRewardsCfgSnap.exists()) {
+        batch.set(tierRewardsCfgRef, {
+          id: 'default',
+          isEnabled: true,
+          rewardType: 'fixed_cash',
+          rewardFrequency: 'daily',
+          currency: 'USD',
+          timezone: 'UTC',
+          regularRewardValue: 100,
+          bronzeRewardValue: 250,
+          silverRewardValue: 500,
+          goldRewardValue: 1000,
+          regularLabel: 'Regular Customer Reward',
+          bronzeLabel: 'Bronze Customer Reward',
+          silverLabel: 'Silver Customer Reward',
+          goldLabel: 'Gold Customer Reward',
+          updatedBy: 'system',
+          updatedAt: nowIso,
+        });
+        ops++;
+      }
+
       if (!tpCfgSnap.exists()) {
         batch.set(tpCfgRef, {
           id: 'default',
@@ -1611,9 +1696,57 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
       return ops;
     }),
 
-    // 10. Internal Super Admin Copilot configuration
+    // 10. Governed AI Command Centre (3 Assistants: Customer Support, Market & Research, Super Admin Copilot)
     runSection('aiAssistants', async (batch) => {
       const defaultAssistants = [
+        {
+          key: 'orbit_ai',
+          displayName: 'ORBIT Customer Support Assistant',
+          audience: 'public_and_customers',
+          status: 'published',
+          killSwitch: false,
+          activeVersionId: 'orbit_ai_v1',
+          publishedPrompt:
+            'You are ORBIT AI, the official customer support and onboarding guidance assistant for ORBITINVEST. Explain account verification (6-digit email OTP), verified deposit methods (Bank Transfer, Bitcoin BTC, USDT TRC20/ERC20), post-maturity withdrawal governance, and Trust Premium loyalty tiers strictly from approved policies. Never invent investment policies, guarantee returns, or claim to execute financial transactions.',
+          publishedKnowledge:
+            'Deposits require Super Admin verification before cash balance credit (no instant auto-credit). Withdrawals unlock only after an investment completes its maturity term AND receives explicit Super Admin approval. Trust Premium offers Bronze, Silver, and Gold tiers earned via ORBIT XP and daily check-ins.',
+          publishedEducation:
+            'Customer Support Scripts:\n1. Pending Deposit: Explain that every Bank Transfer, BTC, and USDT receipt is verified manually by Super Admin before crediting the customer wallet.\n2. Locked Withdrawal: Explain the 3-step governance gate (Investment Maturity -> Super Admin Approval -> Withdrawal Request).\n3. Email Verification: Guide users to enter the 6-digit ORBITINVEST verification code or use the 30-second resend button.',
+          allowedRoles: ['public', 'customer', 'admin', 'super_admin'],
+          allowedTools: ['explain_deposit_methods', 'explain_withdrawal_policy', 'explain_trust_premium'],
+          disallowedActions: ['guarantee_returns', 'invent_investment_policies', 'execute_financial_transactions'],
+          modelAlias: 'gemini-4-hydrogen',
+          temperature: 0.25,
+          maxOutputTokens: 900,
+          dailyUserLimit: 40,
+          requireDisclaimer: true,
+          disclaimerText:
+            'Informational support only. ORBIT AI cannot provide financial advice, guarantee investment returns, or execute financial transactions.',
+        },
+        {
+          key: 'orbit_intelligence',
+          displayName: 'ORBIT Market & Research Assistant',
+          audience: 'authenticated_investors',
+          status: 'published',
+          killSwitch: false,
+          activeVersionId: 'orbit_intelligence_v1',
+          publishedPrompt:
+            'You are ORBIT Intelligence, the investor market research assistant for ORBITINVEST. Explain publicly sourced Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100) market data, SEC EDGAR filings, and the eight structured ORBITINVEST allocation strategies. Always state accurately that SpaceX became publicly traded on June 12, 2026 on Nasdaq under ticker SPCX (Nasdaq-100) offering Class A shares, Elon Musk holds a major ownership stake and retains roughly 82% of voting power through super-voting Class B shares, and recent 2026 updates include SpaceX’s acquisition of xAI, upcoming lockup share releases, and reported merger discussions involving Tesla. Never state that SpaceX is privately held. Never invent live prices, return guarantees, or personalized buy/sell advice.',
+          publishedKnowledge:
+            'Tesla, Inc. trades publicly on NASDAQ (TSLA, SEC CIK 0001318605). Space Exploration Technologies Corp. (SpaceX, SEC CIK 0001181412) went public on June 12, 2026 in a record-setting IPO on Nasdaq under ticker SPCX (part of the Nasdaq-100), offering Class A shares while Elon Musk retains ~82% voting power through super-voting Class B shares. Recent 2026 updates: earlier 2026 acquisition of xAI, upcoming lockup share releases, and reported merger discussions involving Tesla.',
+          publishedEducation:
+            'Investor Research Scripts:\n1. SpaceX Public Status: SpaceX is publicly traded on Nasdaq under ticker SPCX (Nasdaq-100) since June 12, 2026 (Class A shares public; Elon Musk retains ~82% voting control via Class B shares; 2026 xAI acquisition, upcoming lockup share releases, and reported Tesla merger discussions).\n2. Allocation Strategies: Explain Recurring, DCA, Buy & Hold, Lump Sum, Milestone, Percentage-Based, Rebalancing, and Diversification educationally without promising returns.',
+          allowedRoles: ['customer', 'admin', 'super_admin'],
+          allowedTools: ['explain_sec_filings', 'explain_allocation_strategies', 'summarize_public_market_concepts'],
+          disallowedActions: ['personalized_financial_advice', 'invent_prices_or_holdings', 'guarantee_returns', 'execute_trades'],
+          modelAlias: 'gemini-4-hydrogen',
+          temperature: 0.2,
+          maxOutputTokens: 1000,
+          dailyUserLimit: 60,
+          requireDisclaimer: true,
+          disclaimerText:
+            'Educational market research only — not personalized investment advice or a guarantee of returns. Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100) are publicly traded.',
+        },
         {
           key: 'orbit_admin_copilot',
           displayName: 'ORBIT Admin Copilot',
@@ -1625,8 +1758,10 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
             'You are ORBIT Admin Copilot, assisting authorized ORBITINVEST Super Administrators with compliance checklists, reconciliation summaries, and draft platform copy. Never bypass RBAC or recommend auto-crediting unverified receipts.',
           publishedKnowledge:
             'Super Admin workflows: Deposit receipt & TXID audit, Post-Maturity Investment Completion gate (now >= maturityTimestamp), Governed Withdrawal payout sign-off, and Global Site Editor revisions.',
-          publishedEducation: '',
-          allowedTools: ['summarize_audit_rules', 'draft_cms_copy'],
+          publishedEducation:
+            'Super Admin Operational Scripts:\n1. Receipt Verification Checklist: Confirm reference ID, net received amount, TXID/sender match, and duplicate check before atomic approval.\n2. Withdrawal Review: Verify investment maturity date has passed and customer approval flag is intentionally enabled.',
+          allowedRoles: ['super_admin'],
+          allowedTools: ['summarize_audit_rules', 'draft_cms_copy', 'draft_support_replies'],
           disallowedActions: ['direct_ledger_write', 'bypass_maturity_gate', 'export_pii_to_other_users'],
           modelAlias: 'gemini-4-hydrogen',
           temperature: 0.2,
@@ -1642,34 +1777,49 @@ async function runSeedPlatformDefaultsIfSuperAdmin(
       const snaps = await Promise.all(refs.map((r) => getDoc(r)));
       let ops = 0;
       defaultAssistants.forEach((a, idx) => {
-        if (!snaps[idx].exists()) {
+        const snapData = snaps[idx].exists() ? snaps[idx].data() : null;
+        const hasStalePrivateSpacex =
+          a.key === 'orbit_intelligence' &&
+          snapData &&
+          /privately\s+held/i.test(
+            `${String(snapData.publishedPrompt || '')} ${String(snapData.publishedKnowledge || '')} ${String(snapData.disclaimerText || '')}`
+          );
+        if (!snaps[idx].exists() || hasStalePrivateSpacex) {
           batch.set(refs[idx], {
             ...a,
+            allowedRoles: [...a.allowedRoles],
+            allowedTools: [...a.allowedTools],
+            disallowedActions: [...a.disallowedActions],
             approvedBy: adminUid,
             approvedAt: nowIso,
             updatedBy: adminUid,
             updatedAt: nowIso,
           });
-          batch.set(doc(db, 'aiAssistantVersions', a.activeVersionId), {
-            versionId: a.activeVersionId,
-            assistantKey: a.key,
-            versionNumber: 1,
-            stage: 'published',
-            systemPrompt: a.publishedPrompt,
-            knowledgeContent: a.publishedKnowledge,
-            educationContent: a.publishedEducation,
-            allowedTools: a.allowedTools,
-            disallowedActions: a.disallowedActions,
-            modelAlias: a.modelAlias,
-            temperature: a.temperature,
-            maxOutputTokens: a.maxOutputTokens,
-            authorUid: adminUid,
-            approvedBy: adminUid,
-            changeNote: 'Initial published governance baseline',
-            sandboxTestSummary: 'Passed initial compliance & non-advisory baseline check',
-            createdAt: nowIso,
-          });
-          ops += 2;
+          if (!snaps[idx].exists()) {
+            batch.set(doc(db, 'aiAssistantVersions', a.activeVersionId), {
+              versionId: a.activeVersionId,
+              assistantKey: a.key,
+              versionNumber: 1,
+              stage: 'published',
+              systemPrompt: a.publishedPrompt,
+              knowledgeContent: a.publishedKnowledge,
+              educationContent: a.publishedEducation,
+              allowedRoles: [...a.allowedRoles],
+              allowedTools: [...a.allowedTools],
+              disallowedActions: [...a.disallowedActions],
+              modelAlias: a.modelAlias,
+              temperature: a.temperature,
+              maxOutputTokens: a.maxOutputTokens,
+              authorUid: adminUid,
+              approvedBy: adminUid,
+              changeNote: 'Initial published governance baseline',
+              sandboxTestSummary: 'Passed initial compliance & non-advisory baseline check',
+              createdAt: nowIso,
+            });
+            ops += 2;
+          } else {
+            ops += 1;
+          }
         }
       });
       return ops;

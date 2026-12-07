@@ -36,8 +36,18 @@ import {
   dollarsToCents,
   OFFICIAL_USDT_CONTRACTS,
 } from './orbitMath';
-import { canSuperAdminCompleteInvestment } from './withdrawalGovernance';
-import { generateSafeFirestoreId, timestampToIso } from './firestoreFinancials';
+import {
+  canSuperAdminCompleteInvestment,
+  evaluateCustomerWithdrawalAccessGate,
+  WithdrawalEligibilityStatus,
+} from './withdrawalGovernance';
+import {
+  generateSafeFirestoreId,
+  readDocFresh,
+  readQueryFresh,
+  resolveInvestmentMaturityIso,
+  timestampToIso,
+} from './firestoreFinancials';
 import { SiteContentRecord, SiteFeatureRecord } from './firestoreBootstrap';
 import {
   CustomerEmailTypeClient,
@@ -47,6 +57,11 @@ import {
   translateTextsServerDirect,
   writeTranslationLog,
 } from './translationClient';
+import {
+  buildFirestoreNotificationDoc,
+  dispatchNotificationEmailAndLog,
+} from './notificationService';
+import type { NotificationEventType } from '../types';
 
 export interface AdminUserDoc {
   uid: string;
@@ -57,6 +72,8 @@ export interface AdminUserDoc {
   status: 'active' | 'suspended';
   preferredLanguage: string;
   withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt: string | null;
+  withdrawalApprovedBy: string | null;
   withdrawalAccessUpdatedAt: string | null;
   withdrawalAccessUpdatedBy: string | null;
   withdrawalAccessNote: string | null;
@@ -173,8 +190,10 @@ export interface AdminSupportTicketDoc {
   resolvedAt: string | null;
 }
 
+export type GovernedAiAssistantKey = 'orbit_ai' | 'orbit_intelligence' | 'orbit_admin_copilot';
+
 export interface AdminAiAssistantDoc {
-  key: 'orbit_admin_copilot';
+  key: GovernedAiAssistantKey;
   displayName: string;
   audience: string;
   status: 'draft' | 'published' | 'paused';
@@ -184,6 +203,7 @@ export interface AdminAiAssistantDoc {
   publishedPrompt: string;
   publishedKnowledge: string;
   publishedEducation?: string;
+  allowedRoles?: string[];
   allowedTools: string[];
   disallowedActions: string[];
   modelAlias: string;
@@ -200,12 +220,13 @@ export interface AdminAiAssistantDoc {
 
 export interface AdminAiVersionDoc {
   versionId: string;
-  assistantKey: 'orbit_admin_copilot';
+  assistantKey: GovernedAiAssistantKey;
   versionNumber: number;
   stage: 'draft' | 'sandbox_tested' | 'published' | 'archived' | 'rolled_back';
   systemPrompt: string;
   knowledgeContent: string;
   educationContent?: string;
+  allowedRoles?: string[];
   allowedTools: string[];
   disallowedActions: string[];
   modelAlias: string;
@@ -348,12 +369,19 @@ export async function fetchAdminSecondaryWorkspaceData(): Promise<AdminSecondary
     };
   });
 
+  const validAssistantKeys = new Set<string>(['orbit_ai', 'orbit_intelligence', 'orbit_admin_copilot']);
+  const assistantOrder: Record<string, number> = {
+    orbit_ai: 1,
+    orbit_intelligence: 2,
+    orbit_admin_copilot: 3,
+  };
   const aiAssistants = (aiAssistSnap?.docs || [])
     .map((d) => d.data() as AdminAiAssistantDoc)
-    .filter((a) => a.key === 'orbit_admin_copilot');
+    .filter((a) => validAssistantKeys.has(a.key))
+    .sort((a, b) => (assistantOrder[a.key] || 99) - (assistantOrder[b.key] || 99));
   const aiVersions = (aiVerSnap?.docs || [])
     .map((d) => d.data() as AdminAiVersionDoc)
-    .filter((v) => v.assistantKey === 'orbit_admin_copilot')
+    .filter((v) => validAssistantKeys.has(v.assistantKey))
     .sort((a, b) => b.versionNumber - a.versionNumber);
   const aiAuditLogs = (aiAuditSnap?.docs || [])
     .map((d) => {
@@ -446,6 +474,14 @@ export async function fetchAdminWorkspaceSnapshot(options?: {
         status: (data.status === 'suspended' ? 'suspended' : 'active') as 'active' | 'suspended',
         preferredLanguage: String(data.preferredLanguage || 'en'),
         withdrawalAccessApproved: data.withdrawalAccessApproved === true,
+        withdrawalApprovedAt:
+          data.withdrawalAccessApproved === true && data.withdrawalAccessUpdatedAt
+            ? timestampToIso(data.withdrawalAccessUpdatedAt)
+            : null,
+        withdrawalApprovedBy:
+          data.withdrawalAccessApproved === true && typeof data.withdrawalAccessUpdatedBy === 'string'
+            ? data.withdrawalAccessUpdatedBy
+            : null,
         withdrawalAccessUpdatedAt: data.withdrawalAccessUpdatedAt
           ? timestampToIso(data.withdrawalAccessUpdatedAt)
           : null,
@@ -528,7 +564,7 @@ export async function fetchAdminWorkspaceSnapshot(options?: {
     .map((d) => {
       const data = d.data();
       const status = String(data.status || 'active') as AdminInvestmentDoc['status'];
-      const maturityAt = data.maturityAt ? timestampToIso(data.maturityAt) : null;
+      const maturityAt = resolveInvestmentMaturityIso(data as Record<string, unknown>);
       const check = canSuperAdminCompleteInvestment({ status, maturityAt }, nowMs);
       return {
         docId: d.id,
@@ -880,18 +916,24 @@ export async function superAdminApproveDeposit(params: {
 
     origMessage = `Your deposit of $${centsToDollars(amountCents).toFixed(2)} (${resolvedRef}) has been verified and credited to your ORBITINVEST cash ledger.${params.note ? ` Note: ${params.note}` : ''}`;
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const depAppNotif = buildFirestoreNotificationDoc({
       userId,
-      isBroadcast: false,
+      eventType: 'deposit_approved',
+      entityId: params.depositDocId,
       title: origTitle,
       message: origMessage,
       originalTitle: origTitle,
       originalMessage: origMessage,
       severity: 'success',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'financial',
+      actionTab: 'deposit',
+      relatedEntityType: 'deposits',
+      relatedEntityId: params.depositDocId,
+      transactionReference: resolvedRef,
+      amountCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', depAppNotif.docId), depAppNotif.payload);
 
     tx.set(doc(db, 'depositAuditLogs', logId), {
       id: logId,
@@ -917,9 +959,15 @@ export async function superAdminApproveDeposit(params: {
   });
 
   if (resolvedUserId) {
+    const depAppDocId = buildFirestoreNotificationDoc({
+      userId: resolvedUserId,
+      eventType: 'deposit_approved',
+      entityId: params.depositDocId,
+    }).docId;
     void localizeNotificationAndSendEmail({
       adminUid: params.adminUid,
-      notifId,
+      notifId: depAppDocId,
+      eventType: 'deposit_approved',
       userId: resolvedUserId,
       fallbackEmail: resolvedEmail,
       originalTitle: origTitle,
@@ -976,18 +1024,24 @@ export async function superAdminRejectDeposit(params: {
       reviewedAt: serverTimestamp(),
     });
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const depRejNotif = buildFirestoreNotificationDoc({
       userId: rejUserId,
-      isBroadcast: false,
+      eventType: 'deposit_rejected',
+      entityId: params.depositDocId,
       title: rejTitle,
       message: rejMsg,
       originalTitle: rejTitle,
       originalMessage: rejMsg,
       severity: 'error',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'financial',
+      actionTab: 'deposit',
+      relatedEntityType: 'deposits',
+      relatedEntityId: params.depositDocId,
+      transactionReference: rejRef,
+      amountCents: rejAmountCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', depRejNotif.docId), depRejNotif.payload);
 
     tx.set(doc(db, 'depositAuditLogs', logId), {
       id: logId,
@@ -1003,9 +1057,15 @@ export async function superAdminRejectDeposit(params: {
   });
 
   if (rejUserId) {
+    const depRejDocId = buildFirestoreNotificationDoc({
+      userId: rejUserId,
+      eventType: 'deposit_rejected',
+      entityId: params.depositDocId,
+    }).docId;
     void localizeNotificationAndSendEmail({
       adminUid: params.adminUid,
-      notifId,
+      notifId: depRejDocId,
+      eventType: 'deposit_rejected',
       userId: rejUserId,
       fallbackEmail: rejEmail,
       originalTitle: rejTitle,
@@ -1098,18 +1158,24 @@ export async function superAdminReverseDeposit(params: {
 
     revMsg = `Deposit ${revRef} ($${centsToDollars(amountCents).toFixed(2)}) was reversed. Reason: ${cleanReason}`;
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const depRevNotif = buildFirestoreNotificationDoc({
       userId,
-      isBroadcast: false,
+      eventType: 'account_adjustment',
+      entityId: `rev_${params.depositDocId}`,
       title: revTitle,
       message: revMsg,
       originalTitle: revTitle,
       originalMessage: revMsg,
       severity: 'warning',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'financial',
+      actionTab: 'transactions',
+      relatedEntityType: 'deposits',
+      relatedEntityId: params.depositDocId,
+      transactionReference: `REV-${revRef}`,
+      amountCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', depRevNotif.docId), depRevNotif.payload);
 
     tx.set(doc(db, 'depositAuditLogs', logId), {
       id: logId,
@@ -1125,9 +1191,15 @@ export async function superAdminReverseDeposit(params: {
   });
 
   if (revUserId) {
+    const depRevDocId = buildFirestoreNotificationDoc({
+      userId: revUserId,
+      eventType: 'account_adjustment',
+      entityId: `rev_${params.depositDocId}`,
+    }).docId;
     void localizeNotificationAndSendEmail({
       adminUid: params.adminUid,
-      notifId,
+      notifId: depRevDocId,
+      eventType: 'account_adjustment',
       userId: revUserId,
       fallbackEmail: revEmail,
       originalTitle: revTitle,
@@ -1236,16 +1308,22 @@ export async function superAdminExecuteOrderRequest(params: {
       createdAt: serverTimestamp(),
     });
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const ordExecNotif = buildFirestoreNotificationDoc({
       userId,
-      isBroadcast: false,
+      eventType: 'investment_approved',
+      entityId: params.orderDocId,
       title: 'Investment Allocation Executed',
       message: `Your ${ord.planCode} allocation of $${centsToDollars(amountCents).toFixed(2)} is now active. Scheduled maturity: ${maturityDate.toISOString().slice(0, 10)}.`,
       severity: 'success',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'investments',
+      actionTab: 'investments',
+      relatedEntityType: 'investments',
+      relatedEntityId: invId,
+      transactionReference: `ORD-${params.orderDocId}`,
+      amountCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', ordExecNotif.docId), ordExecNotif.payload);
 
     execInfo = {
       userId,
@@ -1263,8 +1341,14 @@ export async function superAdminExecuteOrderRequest(params: {
       maturityIso: string;
     };
     const amountFormatted = `$${centsToDollars(info.amountCents).toFixed(2)}`;
+    const ordExecDocId = buildFirestoreNotificationDoc({
+      userId: info.userId,
+      eventType: 'investment_approved',
+      entityId: params.orderDocId,
+    }).docId;
     void localizeNotificationAndSendEmail({
-      notifId,
+      notifId: ordExecDocId,
+      eventType: 'investment_approved',
       userId: info.userId,
       adminUid: params.adminUid,
       originalTitle: 'Investment Allocation Executed',
@@ -1382,24 +1466,36 @@ export async function superAdminRecordInvestmentProfitOrLoss(params: {
       createdAt: serverTimestamp(),
     });
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const pnlNotif = buildFirestoreNotificationDoc({
       userId: pnlUserId,
-      isBroadcast: false,
+      eventType: 'balance_credited',
+      entityId: `${params.investmentDocId}_${txId}`,
       title: pnlTitle,
       message: pnlMsg,
       originalTitle: pnlTitle,
       originalMessage: pnlMsg,
       severity: deltaCents >= 0 ? 'success' : 'warning',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'investments',
+      actionTab: 'investments',
+      relatedEntityType: 'investments',
+      relatedEntityId: params.investmentDocId,
+      transactionReference: `PNL-${params.investmentDocId.slice(-6).toUpperCase()}`,
+      amountCents: Math.abs(deltaCents),
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', pnlNotif.docId), pnlNotif.payload);
   });
 
   if (pnlUserId) {
+    const pnlDocId = buildFirestoreNotificationDoc({
+      userId: pnlUserId,
+      eventType: 'balance_credited',
+      entityId: `${params.investmentDocId}_${txId}`,
+    }).docId;
     void localizeNotificationAndSendEmail({
       adminUid: params.adminUid,
-      notifId,
+      notifId: pnlDocId,
+      eventType: 'balance_credited',
       userId: pnlUserId,
       originalTitle: pnlTitle,
       originalMessage: pnlMsg,
@@ -1431,7 +1527,7 @@ export async function superAdminCompleteMaturedInvestment(params: {
     const inv = snap.data();
     const check = canSuperAdminCompleteInvestment({
       status: String(inv.status),
-      maturityAt: inv.maturityAt ? timestampToIso(inv.maturityAt) : null,
+      maturityAt: resolveInvestmentMaturityIso(inv as Record<string, unknown>),
     });
     if (!check.allowed) {
       throw new Error(check.reason || 'Investment has not yet reached maturity.');
@@ -1489,18 +1585,24 @@ export async function superAdminCompleteMaturedInvestment(params: {
       createdAt: serverTimestamp(),
     });
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const invCompNotif = buildFirestoreNotificationDoc({
       userId,
-      isBroadcast: false,
+      eventType: 'investment_completed',
+      entityId: params.investmentDocId,
       title: 'Investment Period Completed — Eligible for Administrative Review',
       message: `Your ${inv.planCode} plan has reached maturity and was verified Completed by ORBITINVEST Administration. $${centsToDollars(releaseCents).toFixed(2)} has been credited to your balance. Withdrawal access requires individual authorization from ORBITINVEST Administration.`,
       originalTitle: 'Investment Period Completed — Eligible for Administrative Review',
       originalMessage: `Your ${inv.planCode} plan has reached maturity and was verified Completed by ORBITINVEST Administration. $${centsToDollars(releaseCents).toFixed(2)} has been credited to your balance. Withdrawal access requires individual authorization from ORBITINVEST Administration.`,
       severity: 'success',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'investments',
+      actionTab: 'investments',
+      relatedEntityType: 'investments',
+      relatedEntityId: params.investmentDocId,
+      transactionReference: `MAT-${params.investmentDocId.slice(-6).toUpperCase()}`,
+      amountCents: releaseCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', invCompNotif.docId), invCompNotif.payload);
 
     tx.set(doc(db, 'auditLogs', auditId), {
       id: auditId,
@@ -1522,9 +1624,15 @@ export async function superAdminCompleteMaturedInvestment(params: {
     if (doneUserId) {
       const doneTitle = 'Investment Period Completed — Eligible for Administrative Review';
       const doneMsg = `Your ${doneData.planCode} plan has reached maturity and was verified Completed by ORBITINVEST Administration. $${centsToDollars(release).toFixed(2)} has been credited to your balance. Withdrawal access requires individual authorization from ORBITINVEST Administration.`;
+      const invCompDocId = buildFirestoreNotificationDoc({
+        userId: doneUserId,
+        eventType: 'investment_completed',
+        entityId: params.investmentDocId,
+      }).docId;
       void localizeNotificationAndSendEmail({
         adminUid: params.adminUid,
-        notifId,
+        notifId: invCompDocId,
+        eventType: 'investment_completed',
         userId: doneUserId,
         originalTitle: doneTitle,
         originalMessage: doneMsg,
@@ -1679,10 +1787,18 @@ export async function superAdminUpdateWithdrawalStatus(params: {
       });
     }
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const wdEventType: NotificationEventType =
+      targetStatus === 'COMPLETED'
+        ? 'withdrawal_completed'
+        : targetStatus === 'APPROVED' || targetStatus === 'PAYMENT_PROCESSING'
+          ? 'withdrawal_approved'
+          : targetStatus === 'REJECTED' || targetStatus === 'PAYMENT_FAILED' || targetStatus === 'PAYMENT_REVERSED'
+            ? 'withdrawal_rejected'
+            : 'withdrawal_requested';
+    const wdNotif = buildFirestoreNotificationDoc({
       userId,
-      isBroadcast: false,
+      eventType: wdEventType,
+      entityId: `${params.requestDocId}_${targetStatus.toLowerCase()}`,
       title: `Withdrawal ${targetStatus.replace(/_/g, ' ')}`,
       message: `Your withdrawal request ${req.reference} ($${centsToDollars(grossCents).toFixed(2)}) is now ${targetStatus}.${params.reason ? ` Note: ${params.reason}` : ''}`,
       originalTitle: `Withdrawal ${targetStatus.replace(/_/g, ' ')}`,
@@ -1693,9 +1809,15 @@ export async function superAdminUpdateWithdrawalStatus(params: {
           : targetStatus === 'REJECTED' || targetStatus === 'PAYMENT_FAILED' || targetStatus === 'PAYMENT_REVERSED'
             ? 'error'
             : 'info',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'financial',
+      actionTab: 'withdrawals',
+      relatedEntityType: 'withdrawalRequests',
+      relatedEntityId: params.requestDocId,
+      transactionReference: String(req.reference || params.requestDocId),
+      amountCents: grossCents,
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', wdNotif.docId), wdNotif.payload);
 
     tx.set(doc(db, 'withdrawalAuditLogs', auditId), {
       id: auditId,
@@ -1721,9 +1843,23 @@ export async function superAdminUpdateWithdrawalStatus(params: {
     if (wdUserId) {
       const wdTitle = `Withdrawal ${wdStatus.replace(/_/g, ' ')}`;
       const wdMsg = `Your withdrawal request ${wdRef} ($${centsToDollars(wdGross).toFixed(2)}) is now ${wdStatus}.${params.reason ? ` Note: ${params.reason}` : ''}`;
+      const wdEvt: NotificationEventType =
+        wdStatus === 'COMPLETED'
+          ? 'withdrawal_completed'
+          : wdStatus === 'APPROVED' || wdStatus === 'PAYMENT_PROCESSING'
+            ? 'withdrawal_approved'
+            : wdStatus === 'REJECTED' || wdStatus === 'PAYMENT_FAILED' || wdStatus === 'PAYMENT_REVERSED'
+              ? 'withdrawal_rejected'
+              : 'withdrawal_requested';
+      const wdDocId = buildFirestoreNotificationDoc({
+        userId: wdUserId,
+        eventType: wdEvt,
+        entityId: `${params.requestDocId}_${wdStatus.toLowerCase()}`,
+      }).docId;
       void localizeNotificationAndSendEmail({
         adminUid: params.adminUid,
-        notifId,
+        notifId: wdDocId,
+        eventType: wdEvt,
         userId: wdUserId,
         originalTitle: wdTitle,
         originalMessage: wdMsg,
@@ -1840,28 +1976,107 @@ export async function superAdminSetUserStatus(
   userId: string,
   status: 'active' | 'suspended'
 ): Promise<void> {
-  await updateDoc(doc(db, 'users', userId), {
+  const statusNotif = buildFirestoreNotificationDoc({
+    userId,
+    eventType: 'account_status_changed',
+    entityId: `${userId}_${status}_${Date.now().toString(36)}`,
+    title: status === 'suspended' ? 'Account Temporarily Suspended' : 'Account Reactivated',
+    message:
+      status === 'suspended'
+        ? 'Your ORBITINVEST account has been placed under administrative suspension. Please contact ORBITINVEST Investor Relations for assistance.'
+        : 'Your ORBITINVEST account status has been restored to active. Full dashboard access is now available.',
+    severity: status === 'suspended' ? 'error' : 'success',
+    category: 'security',
+    actionTab: 'support',
+    relatedEntityType: 'users',
+    relatedEntityId: userId,
+  });
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', userId), {
     status,
     updatedAt: serverTimestamp(),
   });
+  batch.set(doc(db, 'notifications', statusNotif.docId), statusNotif.payload);
+  await batch.commit();
+
+  void localizeNotificationAndSendEmail({
+    notifId: statusNotif.docId,
+    eventType: 'account_status_changed',
+    userId,
+    originalTitle: String(statusNotif.payload.title),
+    originalMessage: String(statusNotif.payload.message),
+    emailType: 'investment_notification',
+    statusLabel: status.toUpperCase(),
+    customMessage: String(statusNotif.payload.message),
+  });
+}
+
+export interface SetCustomerWithdrawalAccessResult {
+  userId: string;
+  withdrawalAccessApproved: boolean;
+  previousApproved: boolean;
+  eligibilityStatus: WithdrawalEligibilityStatus;
+  hasMaturedInvestment: boolean;
+  nextMaturityAt: string | null;
+  notificationId: string;
 }
 
 /**
  * Super Admin individual per-customer withdrawal access authorization.
- * Updates strictly the targeted `users/{userId}` document so enabling or disabling
- * withdrawal access for one customer never affects any other customer.
+ * Updates strictly the targeted `users/{userId}` document atomically alongside
+ * audit logs (`withdrawalAuditLogs`, `auditLogs`) and customer notification (`notifications`).
+ * A notification is NEVER created unless the `users/{userId}` approval update succeeds in the same batch.
  */
 export async function superAdminSetCustomerWithdrawalAccess(params: {
   adminUid: string;
   userId: string;
   approved: boolean;
   note?: string;
-}): Promise<void> {
+}): Promise<SetCustomerWithdrawalAccessResult> {
   const userId = String(params.userId || '').trim();
   const adminUid = String(params.adminUid || '').trim();
   if (!userId || !adminUid) {
     throw new Error('Customer ID and Super Admin ID are required.');
   }
+
+  // 1. Verify target customer document exists and read authoritative state + investments before atomic write
+  const [userSnap, invSnap] = await Promise.all([
+    readDocFresh(doc(db, 'users', userId)),
+    readQueryFresh(query(collection(db, 'investments'), where('userId', '==', userId))).catch(
+      () => null
+    ),
+  ]);
+
+  if (!userSnap.exists()) {
+    throw new Error(
+      `Customer account record (users/${userId}) was not found. Withdrawal approval could not be saved.`
+    );
+  }
+
+  const prevUserData = userSnap.data() as Record<string, unknown>;
+  const previousApproved = prevUserData.withdrawalAccessApproved === true;
+
+  const custInvestments = (invSnap?.docs || []).map((d) => {
+    const x = d.data() as Record<string, unknown>;
+    return {
+      id: d.id,
+      planCode: String(x.planCode || ''),
+      principalCents: Number(x.principalCents || 0),
+      accruedProfitCents: Number(x.accruedProfitCents || 0),
+      status: String(x.status || 'active'),
+      startedAt: timestampToIso(x.startedAt),
+      maturityAt: resolveInvestmentMaturityIso(x),
+      completedAt: x.completedAt ? timestampToIso(x.completedAt) : null,
+      superAdminCompletedBy:
+        typeof x.superAdminCompletedBy === 'string' ? x.superAdminCompletedBy : null,
+    };
+  });
+
+  const projectedGate = evaluateCustomerWithdrawalAccessGate({
+    investments: custInvestments,
+    withdrawalAccessApproved: params.approved,
+  });
 
   const trimmedNote = params.note ? params.note.trim().slice(0, 500) : null;
   const wdrAuditId = generateSafeFirestoreId('waud');
@@ -1869,14 +2084,26 @@ export async function superAdminSetCustomerWithdrawalAccess(params: {
   const notifId = generateSafeFirestoreId('ntf');
 
   const actionCode = params.approved
-    ? 'ENABLE_CUSTOMER_WITHDRAWAL_ACCESS'
-    : 'DISABLE_CUSTOMER_WITHDRAWAL_ACCESS';
+    ? 'APPROVE_CUSTOMER_WITHDRAWAL_ACCESS'
+    : 'REVOKE_CUSTOMER_WITHDRAWAL_ACCESS';
   const notifTitle = params.approved
     ? 'Withdrawal Access Approved'
-    : 'Withdrawal Access Updated';
+    : 'Withdrawal Access Revoked';
+  const maturityLabel = projectedGate.nextMaturityAt
+    ? projectedGate.nextMaturityAt.slice(0, 10)
+    : null;
   const notifMsg = params.approved
-    ? 'ORBITINVEST Administration has approved withdrawal access for your account. Once your investment period has reached maturity, you may open the Withdraw section to submit a withdrawal request.'
-    : 'ORBITINVEST Administration has disabled withdrawal access for your account. Please contact ORBITINVEST Investor Relations if you need assistance.';
+    ? projectedGate.hasMaturedInvestment
+      ? 'ORBITINVEST Administration has approved withdrawal access for your account. Your qualifying investment has reached maturity, so you may now open the Withdraw section to submit a withdrawal request.'
+      : maturityLabel
+        ? `ORBITINVEST Administration has approved withdrawal access for your account. Your investment has not yet reached its scheduled maturity date (${maturityLabel}); once matured, withdrawal submission will unlock automatically.`
+        : 'ORBITINVEST Administration has approved withdrawal access for your account. You will be able to submit a withdrawal request automatically once a qualifying investment reaches its scheduled maturity date.'
+    : 'ORBITINVEST Administration has revoked withdrawal access for your account. Withdrawal requests are currently disabled. Please contact ORBITINVEST Investor Relations if you need assistance.';
+
+  const auditReason = (
+    trimmedNote ||
+    `Super Admin ${params.approved ? 'approved' : 'revoked'} withdrawal access for customer ${userId} (maturity status: ${projectedGate.hasMaturedInvestment ? 'matured' : maturityLabel ? `matures ${maturityLabel}` : 'no matured investment'})`
+  ).slice(0, 500);
 
   const batch = writeBatch(db);
 
@@ -1893,12 +2120,9 @@ export async function superAdminSetCustomerWithdrawalAccess(params: {
     actor: adminUid,
     actorRole: 'super_admin',
     action: actionCode,
-    previousStatus: params.approved ? 'NOT_APPROVED' : 'APPROVED',
+    previousStatus: previousApproved ? 'APPROVED' : 'NOT_APPROVED',
     newStatus: params.approved ? 'APPROVED' : 'NOT_APPROVED',
-    reason: (
-      trimmedNote ||
-      `Super Admin individually ${params.approved ? 'enabled' : 'disabled'} withdrawal access for customer ${userId}`
-    ).slice(0, 500),
+    reason: auditReason,
     createdAt: serverTimestamp(),
   });
 
@@ -1908,37 +2132,55 @@ export async function superAdminSetCustomerWithdrawalAccess(params: {
     action: actionCode,
     targetType: 'user',
     targetId: userId,
-    details: (
-      trimmedNote ||
-      `Super Admin individually ${params.approved ? 'enabled' : 'disabled'} withdrawal access for customer ${userId}`
-    ).slice(0, 2000),
+    details: auditReason.slice(0, 2000),
     createdAt: serverTimestamp(),
   });
 
-  batch.set(doc(db, 'notifications', notifId), {
-    id: notifId,
+  const wdAccessEvt: NotificationEventType = params.approved
+    ? 'withdrawal_access_approved'
+    : 'withdrawal_access_revoked';
+  const wdAccessNotif = buildFirestoreNotificationDoc({
     userId,
-    isBroadcast: false,
+    eventType: wdAccessEvt,
+    entityId: `${userId}_${params.approved ? 'approved' : 'revoked'}_${Date.now().toString(36)}`,
     title: notifTitle,
     message: notifMsg,
     originalTitle: notifTitle,
     originalMessage: notifMsg,
     severity: params.approved ? 'success' : 'warning',
-    isRead: false,
-    createdAt: serverTimestamp(),
+    category: params.approved ? 'financial' : 'security',
+    actionTab: 'withdrawals',
+    relatedEntityType: 'users',
+    relatedEntityId: userId,
+    transactionReference: wdrAuditId,
   });
 
+  batch.set(doc(db, 'notifications', wdAccessNotif.docId), wdAccessNotif.payload);
+
+  // Atomic commit: notification + audit trail are NEVER persisted unless users/{userId} updates cleanly
   await batch.commit();
 
   void localizeNotificationAndSendEmail({
     adminUid,
-    notifId,
+    notifId: wdAccessNotif.docId,
+    eventType: wdAccessEvt,
     userId,
     originalTitle: notifTitle,
     originalMessage: notifMsg,
-    statusLabel: params.approved ? 'WITHDRAWAL ACCESS APPROVED' : 'WITHDRAWAL ACCESS DISABLED',
+    emailType: 'withdrawal_update',
+    statusLabel: params.approved ? 'WITHDRAWAL ACCESS APPROVED' : 'WITHDRAWAL ACCESS REVOKED',
     customMessage: notifMsg,
   });
+
+  return {
+    userId,
+    withdrawalAccessApproved: params.approved,
+    previousApproved,
+    eligibilityStatus: projectedGate.withdrawalEligibilityStatus,
+    hasMaturedInvestment: projectedGate.hasMaturedInvestment,
+    nextMaturityAt: projectedGate.nextMaturityAt,
+    notificationId: wdAccessNotif.docId,
+  };
 }
 
 export async function resolveCustomerLocalizationContext(
@@ -1976,6 +2218,7 @@ export async function resolveCustomerLocalizationContext(
 async function localizeNotificationAndSendEmail(params: {
   adminUid?: string;
   notifId: string;
+  eventType?: NotificationEventType;
   userId: string;
   fallbackEmail?: string;
   originalTitle: string;
@@ -1993,6 +2236,8 @@ async function localizeNotificationAndSendEmail(params: {
     ]);
 
     const targetLanguage = customerCtx.language;
+    let finalTitle = params.originalTitle;
+    let finalMessage = params.originalMessage;
 
     if (langSettings.autoTranslateNotifications && targetLanguage !== 'en') {
       const [titleRes, msgRes] = await translateTextsServerDirect({
@@ -2004,6 +2249,8 @@ async function localizeNotificationAndSendEmail(params: {
 
       const translatedTitle = (titleRes?.translatedText || params.originalTitle).slice(0, 200);
       const translatedMessage = (msgRes?.translatedText || params.originalMessage).slice(0, 2000);
+      finalTitle = translatedTitle;
+      finalMessage = translatedMessage;
       const status = msgRes?.status || titleRes?.status || 'fallback_original';
       const provider = msgRes?.provider || titleRes?.provider || 'fallback';
       const integrityOk =
@@ -2039,21 +2286,39 @@ async function localizeNotificationAndSendEmail(params: {
       });
     }
 
-    if (params.emailType && langSettings.autoTranslateEmails && customerCtx.email) {
-      await dispatchLocalizedCustomerEmail({
-        to: customerCtx.email,
-        recipientName: customerCtx.fullName,
-        recipientUid: params.userId,
-        referenceId: params.reference || params.notifId,
-        type: params.emailType,
-        language: targetLanguage,
-        amountFormatted: params.amountFormatted,
-        reference: params.reference,
-        statusLabel: params.statusLabel,
-        dateFormatted: new Date().toISOString().slice(0, 10),
-        customMessage: params.customMessage,
-        createdBy: params.adminUid,
-      });
+    if (customerCtx.email && (params.eventType || params.emailType)) {
+      if (params.eventType) {
+        await dispatchNotificationEmailAndLog({
+          notificationId: params.notifId,
+          eventId: params.notifId,
+          eventType: params.eventType,
+          recipientUid: params.userId,
+          recipientEmail: customerCtx.email,
+          recipientName: customerCtx.fullName,
+          title: finalTitle,
+          message: params.customMessage || finalMessage,
+          amountFormatted: params.amountFormatted,
+          reference: params.reference,
+          statusLabel: params.statusLabel,
+          language: targetLanguage,
+          isAdminAction: true,
+        });
+      } else if (params.emailType && langSettings.autoTranslateEmails) {
+        await dispatchLocalizedCustomerEmail({
+          to: customerCtx.email,
+          recipientName: customerCtx.fullName,
+          recipientUid: params.userId,
+          referenceId: params.reference || params.notifId,
+          type: params.emailType,
+          language: targetLanguage,
+          amountFormatted: params.amountFormatted,
+          reference: params.reference,
+          statusLabel: params.statusLabel,
+          dateFormatted: new Date().toISOString().slice(0, 10),
+          customMessage: params.customMessage,
+          createdBy: params.adminUid,
+        });
+      }
     }
   } catch (err) {
     console.warn('Notification localization skipped:', err instanceof Error ? err.message : err);
@@ -2156,10 +2421,10 @@ export async function adminResolveSupportTicket(params: {
       });
       if (tRes?.translatedText) notifTitle = tRes.translatedText.slice(0, 200);
     }
-    await setDoc(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const replyNotif = buildFirestoreNotificationDoc({
       userId: ticketUserId,
-      isBroadcast: false,
+      eventType: 'support_reply',
+      entityId: `${params.ticketDocId}_${Date.now().toString(36)}`,
       title: notifTitle,
       message: notifMsg,
       originalTitle: notifTitleEn,
@@ -2169,9 +2434,13 @@ export async function adminResolveSupportTicket(params: {
       translationProvider,
       financialIntegrityVerified,
       severity: 'info',
-      isRead: false,
-      createdAt: serverTimestamp(),
-    }).catch(() => {});
+      category: 'support',
+      actionTab: 'support',
+      relatedEntityType: 'supportTickets',
+      relatedEntityId: params.ticketDocId,
+      transactionReference: params.ticketDocId,
+    });
+    await setDoc(doc(db, 'notifications', replyNotif.docId), replyNotif.payload).catch(() => {});
   }
 
   // Dispatch localized support email to customer in their preferred language
@@ -2522,6 +2791,31 @@ export async function superAdminSaveCryptoNetwork(params: {
           : 'Bitcoin deposits are currently disabled by the Super Administrator.'),
       updatedAt: nowIso,
     });
+  } else {
+    const usdtMethodId = `usdt_${networkCode.toLowerCase()}`;
+    batch.set(doc(db, 'paymentMethods', usdtMethodId), {
+      id: usdtMethodId,
+      name: `USDT (${networkCode}) On-Chain Settlement`,
+      methodType: 'usdt',
+      networkCode,
+      isEnabled: effectiveEnabled,
+      bankName: null,
+      accountHolder: null,
+      accountNumber: null,
+      walletAddress: cleanWallet.length > 0 ? cleanWallet : null,
+      walletNetwork: `USDT (${networkCode})`,
+      confirmationsRequired: Math.max(1, Math.round(params.requiredConfirmations)),
+      accountCurrency: 'USDT',
+      processingTimeLabel: params.processingTimeLabel.trim().slice(0, 100),
+      supportsDeposit: true,
+      supportsWithdrawal: true,
+      instructions:
+        params.instructions.trim().slice(0, 2000) ||
+        (effectiveEnabled
+          ? `Send USDT (${networkCode}) and attach proof.`
+          : `USDT (${networkCode}) deposits are currently disabled by the Super Administrator.`),
+      updatedAt: nowIso,
+    });
   }
 
   const histId = generateSafeFirestoreId('dch');
@@ -2621,10 +2915,10 @@ export async function superAdminUpdateDepositLifecycle(params: {
       reviewedAt: serverTimestamp(),
     });
 
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const depReviewNotif = buildFirestoreNotificationDoc({
       userId: String(dep.userId),
-      isBroadcast: false,
+      eventType: 'deposit_submitted',
+      entityId: `${params.depositDocId}_${params.lifecycleStatus.toLowerCase()}`,
       title:
         params.lifecycleStatus === 'ADDITIONAL_INFO_REQUIRED'
           ? 'Additional Information Requested for Deposit'
@@ -2634,9 +2928,13 @@ export async function superAdminUpdateDepositLifecycle(params: {
           ? `Deposit ${dep.depositReference || params.depositDocId} requires additional clarification: ${cleanNote}`
           : `Your deposit ${dep.depositReference || params.depositDocId} is currently under active review by ORBITINVEST Treasury.${cleanNote ? ` Note: ${cleanNote}` : ''}`,
       severity: params.lifecycleStatus === 'ADDITIONAL_INFO_REQUIRED' ? 'warning' : 'info',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'financial',
+      actionTab: 'deposit',
+      relatedEntityType: 'deposits',
+      relatedEntityId: params.depositDocId,
+      transactionReference: String(dep.depositReference || params.depositDocId),
     });
+    tx.set(doc(db, 'notifications', depReviewNotif.docId), depReviewNotif.payload);
 
     tx.set(doc(db, 'depositAuditLogs', logId), {
       id: logId,
@@ -2905,16 +3203,22 @@ export async function superAdminRejectOrderRequest(params: {
       rejectionReason: cleanReason.slice(0, 500),
       reviewedAt: serverTimestamp(),
     });
-    tx.set(doc(db, 'notifications', notifId), {
-      id: notifId,
+    const ordRejNotif = buildFirestoreNotificationDoc({
       userId: String(ord.userId),
-      isBroadcast: false,
+      eventType: 'investment_rejected',
+      entityId: params.orderDocId,
       title: 'Allocation Order Not Executed',
       message: `Your ${ord.planCode} order request was declined: ${cleanReason}`,
       severity: 'warning',
-      isRead: false,
-      createdAt: serverTimestamp(),
+      category: 'investments',
+      actionTab: 'investments',
+      relatedEntityType: 'orderRequests',
+      relatedEntityId: params.orderDocId,
+      transactionReference: `ORD-${params.orderDocId}`,
+      amountCents: Number(ord.requestedAmountCents || 0),
+      currency: 'USD',
     });
+    tx.set(doc(db, 'notifications', ordRejNotif.docId), ordRejNotif.payload);
   });
 }
 
@@ -3331,11 +3635,12 @@ export async function superAdminDeleteCmsCampaign(campaignId: string): Promise<v
 
 export async function superAdminCreateAiDraftVersion(params: {
   adminUid: string;
-  assistantKey: 'orbit_admin_copilot';
+  assistantKey: GovernedAiAssistantKey;
   nextVersionNumber: number;
   systemPrompt: string;
   knowledgeContent: string;
   educationContent?: string;
+  allowedRoles?: string[];
   allowedTools: string[];
   disallowedActions: string[];
   modelAlias: string;
@@ -3345,6 +3650,9 @@ export async function superAdminCreateAiDraftVersion(params: {
 }): Promise<{ versionId: string }> {
   const versionId = `${params.assistantKey}_v${params.nextVersionNumber}_${Date.now().toString(36)}`;
   const batch = writeBatch(db);
+  const safeRoles = Array.isArray(params.allowedRoles)
+    ? params.allowedRoles.filter((r) => ['public', 'customer', 'admin', 'super_admin'].includes(r)).slice(0, 6)
+    : undefined;
 
   batch.set(doc(db, 'aiAssistantVersions', versionId), {
     versionId,
@@ -3354,6 +3662,7 @@ export async function superAdminCreateAiDraftVersion(params: {
     systemPrompt: params.systemPrompt.slice(0, 15000),
     knowledgeContent: params.knowledgeContent.slice(0, 25000),
     ...(params.educationContent ? { educationContent: params.educationContent.slice(0, 25000) } : {}),
+    ...(safeRoles && safeRoles.length > 0 ? { allowedRoles: safeRoles } : {}),
     allowedTools: params.allowedTools.slice(0, 30),
     disallowedActions: params.disallowedActions.slice(0, 30),
     modelAlias: params.modelAlias.slice(0, 80),
@@ -3394,6 +3703,10 @@ export async function superAdminPublishAiVersion(params: {
   const nowIso = new Date().toISOString();
   const pubVersionId = `${params.assistant.key}_pub_${Date.now().toString(36)}`;
   const batch = writeBatch(db);
+  const resolvedRoles =
+    params.assistant.key === 'orbit_admin_copilot'
+      ? ['super_admin']
+      : (params.version.allowedRoles || params.assistant.allowedRoles || ['customer', 'admin', 'super_admin']);
 
   batch.set(doc(db, 'aiAssistantVersions', pubVersionId), {
     versionId: pubVersionId,
@@ -3403,6 +3716,7 @@ export async function superAdminPublishAiVersion(params: {
     systemPrompt: params.version.systemPrompt,
     knowledgeContent: params.version.knowledgeContent,
     ...(params.version.educationContent ? { educationContent: params.version.educationContent } : {}),
+    allowedRoles: resolvedRoles,
     allowedTools: params.version.allowedTools,
     disallowedActions: params.version.disallowedActions,
     modelAlias: params.version.modelAlias,
@@ -3425,6 +3739,7 @@ export async function superAdminPublishAiVersion(params: {
     publishedPrompt: params.version.systemPrompt,
     publishedKnowledge: params.version.knowledgeContent,
     ...(params.version.educationContent ? { publishedEducation: params.version.educationContent } : {}),
+    allowedRoles: resolvedRoles,
     allowedTools: params.version.allowedTools,
     disallowedActions: params.version.disallowedActions,
     modelAlias: params.version.modelAlias,
@@ -3453,9 +3768,53 @@ export async function superAdminPublishAiVersion(params: {
   await batch.commit();
 }
 
+export async function superAdminUpdateAiPermissions(params: {
+  adminUid: string;
+  assistant: AdminAiAssistantDoc;
+  allowedRoles: string[];
+  allowedTools: string[];
+  disallowedActions: string[];
+  dailyUserLimit: number;
+  requireDisclaimer: boolean;
+  disclaimerText: string;
+  reason: string;
+}): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const safeRoles =
+    params.assistant.key === 'orbit_admin_copilot'
+      ? ['super_admin']
+      : params.allowedRoles
+          .filter((r) => ['public', 'customer', 'admin', 'super_admin'].includes(r))
+          .slice(0, 6);
+  const finalRoles = safeRoles.length > 0 ? safeRoles : ['super_admin'];
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'aiAssistants', params.assistant.key), {
+    allowedRoles: finalRoles,
+    allowedTools: params.allowedTools.map((t) => t.trim()).filter(Boolean).slice(0, 30),
+    disallowedActions: params.disallowedActions.map((t) => t.trim()).filter(Boolean).slice(0, 30),
+    dailyUserLimit: Math.min(10000, Math.max(1, Math.round(params.dailyUserLimit))),
+    requireDisclaimer: Boolean(params.requireDisclaimer),
+    disclaimerText: params.disclaimerText.trim().slice(0, 600),
+    updatedBy: params.adminUid,
+    updatedAt: nowIso,
+  });
+
+  const logId = generateSafeFirestoreId('aiaud');
+  batch.set(doc(db, 'aiAuditLogs', logId), {
+    id: logId,
+    actorUid: params.adminUid,
+    assistantKey: params.assistant.key,
+    action: 'UPDATE_PERMISSIONS_AND_CAPABILITIES',
+    reason: params.reason.trim().slice(0, 1000) || 'Updated AI permissions & capabilities',
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
+}
+
 export async function superAdminToggleAiKillSwitch(params: {
   adminUid: string;
-  assistantKey: 'orbit_admin_copilot';
+  assistantKey: GovernedAiAssistantKey;
   killSwitch: boolean;
   reason: string;
 }): Promise<void> {
@@ -3535,22 +3894,25 @@ export async function superAdminSendBroadcastNotification(params: {
     }
   }
 
-  await setDoc(doc(db, 'notifications', notifId), {
-    id: notifId,
-    ...(params.userId ? { userId: params.userId } : {}),
+  const adminAnnNotif = buildFirestoreNotificationDoc({
+    userId: params.userId || null,
     isBroadcast: !params.userId,
+    eventType: 'platform_announcement',
+    entityId: notifId,
     title: finalTitle,
     message: finalMessage,
     originalTitle: origTitle,
     originalMessage: origMessage,
-    ...(targetLanguage ? { targetLanguage } : {}),
-    ...(translationStatus ? { translationStatus } : {}),
-    ...(translationProvider ? { translationProvider } : {}),
-    ...(typeof financialIntegrityVerified === 'boolean' ? { financialIntegrityVerified } : {}),
+    targetLanguage: targetLanguage || null,
+    translationStatus: translationStatus || null,
+    translationProvider: translationProvider || null,
+    financialIntegrityVerified,
     severity: params.severity,
-    isRead: false,
-    createdAt: serverTimestamp(),
+    category: 'announcement',
+    targetTier: !params.userId ? 'ALL' : undefined,
+    actionTab: 'overview',
   });
+  await setDoc(doc(db, 'notifications', adminAnnNotif.docId), adminAnnNotif.payload);
 }
 
 // Re-export unused types safely for TS consumers

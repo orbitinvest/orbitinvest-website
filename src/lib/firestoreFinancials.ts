@@ -2,9 +2,13 @@ import { User } from 'firebase/auth';
 import {
   collection,
   doc,
+  DocumentData,
+  DocumentReference,
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
+  Query,
   query,
   serverTimestamp,
   setDoc,
@@ -14,6 +18,10 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from './firebase';
+import {
+  emitIdempotentNotification,
+  mapFirestoreDocToNotificationRecord,
+} from './notificationService';
 import {
   BankDepositAccount,
   CombinedAllocationPresetRecord,
@@ -69,6 +77,22 @@ export function timestampToIso(val: unknown): string {
     return (val as { toDate: () => Date }).toDate().toISOString();
   }
   return String(val);
+}
+
+/**
+ * Resolves the authoritative investment maturity ISO timestamp identically across
+ * client, admin, server gate, and Firestore rules (`maturityTimestamp` takes precedence over `maturityAt`).
+ */
+export function resolveInvestmentMaturityIso(data: Record<string, unknown>): string | null {
+  if (data.maturityTimestamp) {
+    const iso = timestampToIso(data.maturityTimestamp);
+    if (iso) return iso;
+  }
+  if (data.maturityAt) {
+    const iso = timestampToIso(data.maturityAt);
+    if (iso) return iso;
+  }
+  return null;
 }
 
 export function generateSafeFirestoreId(prefix: string): string {
@@ -232,7 +256,7 @@ export async function fetchCustomerDashboardSnapshot(params: {
           | 'pending_custody'
           | 'closed',
         started_at: timestampToIso(data.startedAt),
-        maturity_at: data.maturityAt ? timestampToIso(data.maturityAt) : null,
+        maturity_at: resolveInvestmentMaturityIso(data as Record<string, unknown>),
         completedAt: data.completedAt ? timestampToIso(data.completedAt) : null,
         superAdminCompletedBy:
           typeof data.superAdminCompletedBy === 'string' ? data.superAdminCompletedBy : null,
@@ -289,24 +313,7 @@ export async function fetchCustomerDashboardSnapshot(params: {
       seenNotif.add(d.id);
       return true;
     })
-    .map((d, idx) => {
-      const data = d.data();
-      return {
-        id: idx + 1,
-        docId: d.id,
-        user_id: data.userId ? 1 : null,
-        is_broadcast: Boolean(data.isBroadcast),
-        title: String(data.title || 'Notice'),
-        message: String(data.message || ''),
-        original_title: typeof data.originalTitle === 'string' ? data.originalTitle : null,
-        original_message: typeof data.originalMessage === 'string' ? data.originalMessage : null,
-        target_language: typeof data.targetLanguage === 'string' ? (data.targetLanguage as LanguageCode) : null,
-        translation_status: typeof data.translationStatus === 'string' ? data.translationStatus : null,
-        severity: (data.severity || 'info') as NotificationRecord['severity'],
-        is_read: data.isRead ? 1 : 0,
-        created_at: timestampToIso(data.createdAt),
-      } as NotificationRecord;
-    })
+    .map((d) => mapFirestoreDocToNotificationRecord(d.id, d.data(), 'notifications'))
     .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
 
   const supportTickets: CustomerSupportTicketRecord[] = (supportSnap?.docs || [])
@@ -567,7 +574,7 @@ export async function fetchCustomerDashboardSnapshot(params: {
   };
 }
 
-async function readDocFresh(ref: ReturnType<typeof doc>) {
+export async function readDocFresh<T = DocumentData>(ref: DocumentReference<T>) {
   try {
     return await getDocFromServer(ref);
   } catch (err) {
@@ -576,6 +583,18 @@ async function readDocFresh(ref: ReturnType<typeof doc>) {
       throw err;
     }
     return await getDoc(ref);
+  }
+}
+
+export async function readQueryFresh<T = DocumentData>(q: Query<T>) {
+  try {
+    return await getDocsFromServer(q);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
+      throw err;
+    }
+    return await getDocs(q);
   }
 }
 
@@ -589,25 +608,14 @@ export async function fetchCustomerDepositCenter(params: {
   const { uid, btcUsdPrice } = params;
   const loadErrors: string[] = [];
 
-  const [
-    rulesSnap,
-    depSnap,
-    bankPmSnap,
-    btcPmSnap,
-    bankSnap,
-    cryptoSnaps,
-  ] = await Promise.all([
+  const [rulesSnap, depSnap, pmSnap, bankSnap] = await Promise.all([
     getDoc(doc(db, 'depositRules', 'default')).catch(() => null),
     getDocs(query(collection(db, 'deposits'), where('userId', '==', uid))).catch((err) => {
       loadErrors.push(`deposits: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }),
-    getDoc(doc(db, 'paymentMethods', 'bank_transfer')).catch((err) => {
-      loadErrors.push(`paymentMethods/bank_transfer: ${err instanceof Error ? err.message : String(err)}`);
-      return null;
-    }),
-    getDoc(doc(db, 'paymentMethods', 'bitcoin')).catch((err) => {
-      loadErrors.push(`paymentMethods/bitcoin: ${err instanceof Error ? err.message : String(err)}`);
+    getDocs(collection(db, 'paymentMethods')).catch((err) => {
+      loadErrors.push(`paymentMethods: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }),
     getDocs(
@@ -620,18 +628,36 @@ export async function fetchCustomerDepositCenter(params: {
       loadErrors.push(`bankDepositAccounts: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     }),
-    Promise.all(
-      CRYPTO_NETWORK_IDS.map(async (networkId) => {
-        try {
-          const snap = await getDoc(doc(db, 'cryptoDepositNetworks', networkId));
-          return snap.exists() ? snap : null;
-        } catch {
-          // Expected PERMISSION_DENIED when a network is disabled or uninitialized in Firestore
-          return null;
-        }
-      })
-    ),
   ]);
+
+  const pmDocsById = new Map<string, Record<string, unknown>>();
+  (pmSnap?.docs || []).forEach((snap) => {
+    pmDocsById.set(snap.id, snap.data() as Record<string, unknown>);
+  });
+  const bankPmData = pmDocsById.get('bank_transfer') || null;
+  const btcPmData = pmDocsById.get('bitcoin') || null;
+
+  // Only read cryptoDepositNetworks documents that are explicitly enabled in paymentMethods,
+  // avoiding Firestore HTTP 403 PERMISSION_DENIED errors on disabled/unconfigured network docs.
+  const enabledCryptoNetworkIds: Array<(typeof CRYPTO_NETWORK_IDS)[number]> = [];
+  if (btcPmData?.isEnabled === true) enabledCryptoNetworkIds.push('BTC_MAINNET');
+  if (pmDocsById.get('usdt_trc20')?.isEnabled === true) enabledCryptoNetworkIds.push('USDT_TRC20');
+  if (pmDocsById.get('usdt_erc20')?.isEnabled === true) enabledCryptoNetworkIds.push('USDT_ERC20');
+  if (pmDocsById.get('usdt_bep20')?.isEnabled === true) enabledCryptoNetworkIds.push('USDT_BEP20');
+
+  const cryptoSnaps =
+    enabledCryptoNetworkIds.length > 0
+      ? await Promise.all(
+          enabledCryptoNetworkIds.map(async (networkId) => {
+            try {
+              const snap = await getDoc(doc(db, 'cryptoDepositNetworks', networkId));
+              return snap.exists() ? snap : null;
+            } catch {
+              return null;
+            }
+          })
+        )
+      : [];
 
   let rules: DepositRules = { ...DEFAULT_DEPOSIT_RULES };
   if (rulesSnap?.exists()) {
@@ -768,16 +794,16 @@ export async function fetchCustomerDepositCenter(params: {
       };
     });
 
-  const bankPmExists = Boolean(bankPmSnap?.exists());
-  const bankPmEnabled = Boolean(bankPmSnap?.exists() && bankPmSnap.data()?.isEnabled === true);
+  const bankPmExists = Boolean(bankPmData);
+  const bankPmEnabled = Boolean(bankPmData && bankPmData.isEnabled === true);
   const bankStatus: PaymentChannelAvailabilityStatus = !bankPmExists
     ? 'uninitialized'
     : bankPmEnabled && activeBankAccounts.length > 0
       ? 'enabled'
       : 'disabled';
 
-  const btcPmExists = Boolean(btcPmSnap?.exists());
-  const btcPmEnabled = Boolean(btcPmSnap?.exists() && btcPmSnap.data()?.isEnabled === true);
+  const btcPmExists = Boolean(btcPmData);
+  const btcPmEnabled = Boolean(btcPmData && btcPmData.isEnabled === true);
   const btcNet =
     liveCryptoNetworks.find((n) => n.network_code === 'BTC_MAINNET' && n.is_enabled === 1 && n.isConfigured) ||
     null;
@@ -1122,6 +1148,28 @@ export async function submitCustomerDeposit(params: {
     throw error;
   }
 
+  // Emit deterministic post-commit receipt notification (non-blocking)
+  void emitIdempotentNotification({
+    userId: firebaseUser.uid,
+    eventType: 'deposit_submitted',
+    entityId: depositId,
+    title: `Deposit Submitted — $${centsToDollars(amountCents).toFixed(2)}`,
+    message: `Your deposit request (${depositReference}) for $${centsToDollars(amountCents).toFixed(2)} via ${params.paymentMethod.replace(/_/g, ' ')} has been recorded and is awaiting verification.`,
+    severity: 'info',
+    category: 'financial',
+    actionTab: 'deposit',
+    relatedEntityType: 'deposits',
+    relatedEntityId: depositId,
+    transactionReference: depositReference,
+    amountCents,
+    currency: 'USD',
+    recipientEmail: firebaseUser.email || null,
+    recipientName: firebaseUser.displayName || null,
+    amountFormatted: `$${centsToDollars(amountCents).toFixed(2)} USD`,
+    statusLabel: 'Pending Verification',
+    sendEmail: true,
+  }).catch(() => {});
+
   return {
     depositId,
     depositReference,
@@ -1223,6 +1271,27 @@ export async function submitCustomerOrderRequest(params: {
     createdAt: serverTimestamp(),
   });
 
+  void emitIdempotentNotification({
+    userId: firebaseUser.uid,
+    eventType: 'investment_created',
+    entityId: orderId,
+    title: `Investment Order Submitted — ${params.planCode}`,
+    message: `Your allocation order (ORD-${orderId}) for $${centsToDollars(requestedAmountCents).toFixed(2)} in ${params.planCode} has been received and queued for execution review.`,
+    severity: 'info',
+    category: 'investments',
+    actionTab: 'investments',
+    relatedEntityType: 'orderRequests',
+    relatedEntityId: orderId,
+    transactionReference: `ORD-${orderId}`,
+    amountCents: requestedAmountCents,
+    currency: 'USD',
+    recipientEmail: firebaseUser.email || null,
+    recipientName: firebaseUser.displayName || null,
+    amountFormatted: `$${centsToDollars(requestedAmountCents).toFixed(2)} USD`,
+    statusLabel: 'Pending Execution',
+    sendEmail: true,
+  }).catch(() => {});
+
   return { orderId };
 }
 
@@ -1232,8 +1301,19 @@ export async function cancelCustomerOrderRequest(orderId: string): Promise<void>
   });
 }
 
+export interface AuthoritativeUserWithdrawalApproval {
+  withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt: string | null;
+  withdrawalApprovedBy: string | null;
+  withdrawalAccessUpdatedAt: string | null;
+  withdrawalAccessUpdatedBy: string | null;
+  withdrawalAccessNote: string | null;
+}
+
 export interface ExtendedWithdrawalOverview extends CustomerWithdrawalOverview {
   governance: WithdrawalGovernanceEvaluation;
+  userApproval: AuthoritativeUserWithdrawalApproval;
+  liveInvestments: ExtendedInvestmentRecord[];
   feeConfigDoc: {
     id: string;
     versionNumber: number;
@@ -1253,15 +1333,31 @@ export interface ExtendedWithdrawalOverview extends CustomerWithdrawalOverview {
 export interface ServerWithdrawalAccessStatusClient {
   uid: string;
   accountStatus: 'active' | 'suspended';
-  gateStatus: 'not_matured' | 'awaiting_admin_approval' | 'approved';
+  withdrawalEligibilityStatus:
+    | 'not_approved_not_matured'
+    | 'approved_awaiting_maturity'
+    | 'matured_awaiting_admin_approval'
+    | 'eligible';
+  gateStatus:
+    | 'not_approved_not_matured'
+    | 'approved_awaiting_maturity'
+    | 'matured_awaiting_admin_approval'
+    | 'eligible';
   canAccessWithdrawalDashboard: boolean;
   hasAnyInvestment: boolean;
   hasMaturedInvestment: boolean;
   withdrawalAccessApproved: boolean;
+  withdrawalApprovedAt: string | null;
+  withdrawalApprovedBy: string | null;
+  withdrawalAccessUpdatedAt: string | null;
+  withdrawalAccessUpdatedBy: string | null;
+  withdrawalAccessNote: string | null;
   maturedInvestmentsCount: number;
   activeUnmaturedCount: number;
   maturedInvestmentIds: string[];
+  investmentMaturityDate: string | null;
   nextMaturityAt: string | null;
+  eligibilityReason: string;
   checkedAt: string;
 }
 
@@ -1293,20 +1389,83 @@ export async function fetchCustomerWithdrawalOverview(params: {
   investments: ExtendedInvestmentRecord[];
   paymentMethods: PaymentMethod[];
 }): Promise<ExtendedWithdrawalOverview> {
-  const { uid, emailVerified, accountStatus, investments, paymentMethods } = params;
+  const { uid, emailVerified, accountStatus, paymentMethods } = params;
 
-  const [userSnap, cashSnap, feeSnap, rulesSnap, destSnap, reqSnap] = await Promise.all([
+  // Always read authoritative user approval record, investments, and cash account fresh from Firestore server
+  const [userSnap, invSnap, cashSnap, feeSnap, rulesSnap, destSnap, reqSnap] = await Promise.all([
     readDocFresh(doc(db, 'users', uid)).catch(() => null),
-    getDoc(doc(db, 'customerCashAccounts', uid)).catch(() => null),
+    readQueryFresh(query(collection(db, 'investments'), where('userId', '==', uid))).catch(() => null),
+    readDocFresh(doc(db, 'customerCashAccounts', uid)).catch(() => null),
     getDocs(query(collection(db, 'withdrawalFeeConfigs'), where('isActive', '==', true))).catch(() => null),
     getDoc(doc(db, 'withdrawalEligibilityRules', 'default')).catch(() => null),
-    getDocs(query(collection(db, 'withdrawalDestinations'), where('userId', '==', uid))).catch(() => null),
-    getDocs(query(collection(db, 'withdrawalRequests'), where('userId', '==', uid))).catch(() => null),
+    readQueryFresh(query(collection(db, 'withdrawalDestinations'), where('userId', '==', uid))).catch(() => null),
+    readQueryFresh(query(collection(db, 'withdrawalRequests'), where('userId', '==', uid))).catch(() => null),
   ]);
 
-  const withdrawalAccessApproved = userSnap?.exists()
-    ? userSnap.data()?.withdrawalAccessApproved === true
+  const rawUserData = userSnap?.exists() ? userSnap.data() : null;
+  const withdrawalAccessApproved = rawUserData
+    ? rawUserData.withdrawalAccessApproved === true
     : params.withdrawalAccessApproved === true;
+  const withdrawalAccessUpdatedAt = rawUserData?.withdrawalAccessUpdatedAt
+    ? timestampToIso(rawUserData.withdrawalAccessUpdatedAt)
+    : null;
+  const withdrawalAccessUpdatedBy =
+    typeof rawUserData?.withdrawalAccessUpdatedBy === 'string' &&
+    rawUserData.withdrawalAccessUpdatedBy.trim()
+      ? rawUserData.withdrawalAccessUpdatedBy.trim()
+      : null;
+  const withdrawalAccessNote =
+    typeof rawUserData?.withdrawalAccessNote === 'string' && rawUserData.withdrawalAccessNote.trim()
+      ? rawUserData.withdrawalAccessNote.trim()
+      : null;
+
+  const userApproval: AuthoritativeUserWithdrawalApproval = {
+    withdrawalAccessApproved,
+    withdrawalApprovedAt: withdrawalAccessApproved ? withdrawalAccessUpdatedAt : null,
+    withdrawalApprovedBy: withdrawalAccessApproved ? withdrawalAccessUpdatedBy : null,
+    withdrawalAccessUpdatedAt,
+    withdrawalAccessUpdatedBy,
+    withdrawalAccessNote,
+  };
+
+  const propInvById = new Map(params.investments.map((i) => [i.docId, i]));
+  const investments: ExtendedInvestmentRecord[] = invSnap
+    ? invSnap.docs
+        .map((d, idx) => {
+          const data = d.data() as Record<string, unknown>;
+          const existing = propInvById.get(d.id);
+          const principalCents = Number(data.principalCents || 0);
+          const accruedProfitCents = Number(data.accruedProfitCents || 0);
+          const planCode = String(data.planCode || '');
+          return {
+            id: idx + 1,
+            docId: d.id,
+            user_id: idx + 1,
+            plan_code: planCode,
+            plan_name: existing?.plan_name || planCode,
+            category_group: (data.portfolioType || existing?.category_group || 'strategy') as
+              | 'tesla'
+              | 'spacex'
+              | 'combined'
+              | 'strategy',
+            principal_amount: centsToDollars(principalCents),
+            principalCents,
+            accrued_profit: centsToDollars(accruedProfitCents),
+            accruedProfitCents,
+            status: String(data.status || 'active') as InvestmentRecord['status'],
+            reconciliation_status: (data.reconciliationStatus || 'reconciled') as
+              | 'reconciled'
+              | 'pending_custody'
+              | 'closed',
+            started_at: timestampToIso(data.startedAt),
+            maturity_at: resolveInvestmentMaturityIso(data),
+            completedAt: data.completedAt ? timestampToIso(data.completedAt) : null,
+            superAdminCompletedBy:
+              typeof data.superAdminCompletedBy === 'string' ? data.superAdminCompletedBy : null,
+          };
+        })
+        .sort((a, b) => (b.started_at || '').localeCompare(a.started_at || ''))
+    : params.investments;
 
   const cash = cashSnap?.exists() ? cashSnap.data() : {};
   const availableCashCents = Number(cash.availableCents || 0);
@@ -1515,6 +1674,8 @@ export async function fetchCustomerWithdrawalOverview(params: {
     accountStatus,
     emailVerified,
     withdrawalAccessApproved,
+    withdrawalApprovedAt: userApproval.withdrawalApprovedAt,
+    withdrawalApprovedBy: userApproval.withdrawalApprovedBy,
     availableCashCents,
     reservedCashCents,
     requestedAmountCents: Math.max(0, Math.min(minWithdrawalCents, availableCashCents - reservedCashCents)),
@@ -1576,6 +1737,8 @@ export async function fetchCustomerWithdrawalOverview(params: {
       termsVersion: '2026.1',
     },
     governance,
+    userApproval,
+    liveInvestments: investments,
     destinations: destinationsWithIds,
     destinationsWithIds,
     enabledPaymentMethods: paymentMethods.filter((m) => m.is_enabled && m.supports_withdrawal !== 0),
@@ -1763,6 +1926,27 @@ export async function submitCustomerWithdrawalRequest(params: {
     updatedAt: serverTimestamp(),
   });
 
+  void emitIdempotentNotification({
+    userId: firebaseUser.uid,
+    eventType: 'withdrawal_requested',
+    entityId: requestId,
+    title: `Withdrawal Request Submitted — $${centsToDollars(quote.requestedAmountCents).toFixed(2)}`,
+    message: `Your withdrawal request (${reference}) for $${centsToDollars(quote.requestedAmountCents).toFixed(2)} (Net payout: $${centsToDollars(quote.netPayoutCents).toFixed(2)}) has been submitted for Super Admin review.`,
+    severity: 'info',
+    category: 'financial',
+    actionTab: 'withdrawals',
+    relatedEntityType: 'withdrawalRequests',
+    relatedEntityId: requestId,
+    transactionReference: reference,
+    amountCents: quote.requestedAmountCents,
+    currency: 'USD',
+    recipientEmail: firebaseUser.email || null,
+    recipientName: firebaseUser.displayName || null,
+    amountFormatted: `$${centsToDollars(quote.requestedAmountCents).toFixed(2)} USD`,
+    statusLabel: 'Pending Admin Approval',
+    sendEmail: true,
+  }).catch(() => {});
+
   return { requestId, reference };
 }
 
@@ -1776,6 +1960,7 @@ export async function cancelCustomerWithdrawalRequest(requestId: string): Promis
 export async function markCustomerNotificationRead(notificationDocId: string): Promise<void> {
   await updateDoc(doc(db, 'notifications', notificationDocId), {
     isRead: true,
+    readAt: new Date().toISOString(),
   });
 }
 
@@ -1801,5 +1986,23 @@ export async function submitSupportTicketToFirestore(params: {
     status: 'open',
     createdAt: serverTimestamp(),
   });
+
+  if (params.userId) {
+    void emitIdempotentNotification({
+      userId: params.userId,
+      eventType: 'support_ticket_created',
+      entityId: ticketId,
+      title: 'Support Request Received',
+      message: `Your support request "${params.subject.trim().slice(0, 100)}" (${ticketId}) has been logged with ORBITINVEST Investor Relations.`,
+      severity: 'info',
+      category: 'support',
+      actionTab: 'support',
+      relatedEntityType: 'supportTickets',
+      relatedEntityId: ticketId,
+      transactionReference: ticketId,
+      sendEmail: false,
+    }).catch(() => {});
+  }
+
   return { ticketId };
 }

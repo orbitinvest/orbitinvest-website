@@ -1,15 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import elonPortrait from '../assets/images/portrait_elon_musk_1796071826272.jpg';
+import gwynnePortrait from '../assets/images/portrait_gwynne_shotwell_1796071827117.jpg';
+import robynPortrait from '../assets/images/portrait_robyn_denholm_1796071828141.jpg';
+import kimbalPortrait from '../assets/images/portrait_kimbal_musk_1796071827436.jpg';
 import { isSafeMediaUrl } from './mediaRegistry';
+
 export interface InvestorProfileMeta {
   key: string;
   canonicalName: string;
   shortName: string;
+  organization: string;
   ownershipClass: 'direct_insider' | 'institutional_fund';
   roleOrSector: string;
   headquarters: string;
   biography: string;
+  historicalNote: string;
   portraitSrc?: string;
-  portraitZoom?: boolean;
   brandAccent: string;
 }
 
@@ -18,158 +24,200 @@ export const INVESTOR_PROFILE_CATALOG: Record<string, InvestorProfileMeta> = {
     key: 'elon_musk',
     canonicalName: 'Elon Musk',
     shortName: 'Elon Musk',
+    organization: 'Tesla, Inc. & SpaceX',
     ownershipClass: 'direct_insider',
     roleOrSector: 'Founder, CEO & Chief Technologist',
     headquarters: 'Austin & Starbase, TX',
     biography:
-      'Founder, Chief Executive Officer, and Chief Engineer of SpaceX (NASDAQ: SPCX), and CEO & Product Architect of Tesla, Inc. (NASDAQ: TSLA). Retains direct beneficial common stock and super-voting control across both public companies per SEC Form 4, Schedule 13D/G, and S-1/DEF 14A disclosures.',
-    
+      'Founder, Chief Executive Officer, and Chief Engineer of SpaceX (NASDAQ: SPCX · Nasdaq-100, IPO June 12, 2026), and CEO & Product Architect of Tesla, Inc. (NASDAQ: TSLA). Holds a major ownership stake in SpaceX with roughly 82% of voting power via super-voting Class B shares while public investors trade Class A shares, alongside direct Tesla common stock disclosed on SEC Form 4 and DEF 14A filings.',
+    historicalNote:
+      'Founded SpaceX in 2002 and led Tesla’s Series A investment in 2004 before becoming Tesla CEO in 2008. Oversaw SpaceX’s 2026 xAI acquisition and June 12, 2026 Nasdaq IPO.',
+    portraitSrc: elonPortrait,
     brandAccent: '#E5B94C',
   },
   gwynne_shotwell: {
     key: 'gwynne_shotwell',
+    canonicalName: 'Gwynne Shotwell',
     shortName: 'Gwynne Shotwell',
+    organization: 'SpaceX (Space Exploration Technologies Corp.)',
     ownershipClass: 'direct_insider',
-    roleOrSector: 'President & Chief Operating Officer, SpaceX',
+    roleOrSector: 'President & Chief Operating Officer',
     headquarters: 'Hawthorne & Starbase, TX',
     biography:
-      'President and Chief Operating Officer of SpaceX, overseeing commercial launch operations, Starlink global broadband deployment, Starship commercialization, and institutional customer relations through SpaceX’s June 12, 2026 NASDAQ IPO.',
-    
-    portraitZoom: true,
+      'President and Chief Operating Officer of SpaceX, responsible for day-to-day commercial launch execution, Starlink global broadband scaling, Starship customer operations, and institutional partnerships across government and commercial aerospace.',
+    historicalNote:
+      'Joined SpaceX in 2002 as employee #11 (VP of Business Development) and was appointed President & COO in 2008, guiding the company from early Falcon 1 development through Falcon 9 reusability and its June 2026 Nasdaq listing.',
+    portraitSrc: gwynnePortrait,
     brandAccent: '#94A3B8',
   },
   robyn_denholm: {
     key: 'robyn_denholm',
     canonicalName: 'Robyn M. Denholm',
     shortName: 'Robyn Denholm',
+    organization: 'Tesla, Inc. Board of Directors',
     ownershipClass: 'direct_insider',
     roleOrSector: 'Chair of the Board, Tesla, Inc.',
     headquarters: 'Austin, TX / Sydney, AU',
     biography:
-      'Chair of the Board of Directors of Tesla, Inc. and former CFO of Telstra and Juniper Networks. Direct common shareholdings and equity grants are publicly reported via SEC Form 4 and annual DEF 14A proxy statements.',
-    
+      'Chair of the Board of Directors of Tesla, Inc. and former Chief Financial Officer of Telstra and Juniper Networks. Direct common shareholdings and director equity awards are publicly verified through SEC Form 4 and annual DEF 14A proxy disclosures.',
+    historicalNote:
+      'Joined Tesla’s Board of Directors in 2014 as an independent director and audit committee chair, and was appointed Chair of the Board in November 2018.',
+    portraitSrc: robynPortrait,
     brandAccent: '#94A3B8',
   },
   kimbal_musk: {
     key: 'kimbal_musk',
     canonicalName: 'Kimbal Musk',
     shortName: 'Kimbal Musk',
+    organization: 'Tesla, Inc. & SpaceX Boards of Directors',
     ownershipClass: 'direct_insider',
     roleOrSector: 'Board Director, Tesla & SpaceX',
     headquarters: 'Boulder, CO',
     biography:
-      'Long-standing member of the Boards of Directors of both Tesla, Inc. and SpaceX. Direct beneficial shareholdings and Rule 10b5-1 trading disclosures are filed with the U.S. SEC on Form 4 and DEF 14A.',
-    
+      'Entrepreneur, restaurateur, and long-standing member of the Boards of Directors of both Tesla, Inc. and SpaceX. Direct Tesla common shareholdings and Rule 10b5-1 transactions are publicly disclosed via SEC Form 4 and DEF 14A filings.',
+    historicalNote:
+      'Has served on the Tesla Board of Directors since April 2004 and on the SpaceX Board of Directors since SpaceX’s early founding era.',
+    portraitSrc: kimbalPortrait,
     brandAccent: '#94A3B8',
   },
   blackrock: {
     key: 'blackrock',
     canonicalName: 'BlackRock, Inc.',
     shortName: 'BlackRock',
+    organization: 'BlackRock Institutional Asset Management',
     ownershipClass: 'institutional_fund',
-    roleOrSector: 'Global Institutional Asset Manager',
+    roleOrSector: 'Global Institutional Asset Manager · iShares ETFs',
     headquarters: 'New York, NY',
     biography:
-      'World’s largest institutional asset manager overseeing iShares index funds and active institutional mandates. Holds major institutional stakes across Tesla (NASDAQ: TSLA) and post-IPO SpaceX (NASDAQ: SPCX), disclosed quarterly via SEC Form 13F and Schedule 13G.',
+      'Global institutional investment manager overseeing iShares index ETFs and institutional equity mandates. Verified quarterly SEC Form 13F-HR filings confirm BlackRock as one of the largest institutional shareholders of Tesla, Inc. (NASDAQ: TSLA).',
+    historicalNote:
+      'Consistent multi-year institutional holder of Tesla since Tesla’s 2010 IPO and S&P 500 inclusion in December 2020 via broad-market index and institutional portfolios.',
     brandAccent: '#F8FAFC',
   },
   vanguard: {
     key: 'vanguard',
     canonicalName: 'The Vanguard Group, Inc.',
     shortName: 'Vanguard',
+    organization: 'The Vanguard Group',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Index & Mutual Fund Complex',
     headquarters: 'Malvern, PA',
     biography:
-      'Largest institutional holder of Tesla common stock through broad-market index funds (VTI, VOO, QQQM equivalents) and a core institutional anchor in SpaceX following its June 2026 NASDAQ listing.',
+      'Largest institutional asset manager holding Tesla common stock (NASDAQ: TSLA) across Vanguard Total Stock Market, S&P 500 (VOO), and Growth index funds, verified quarterly via SEC Form 13F-HR filings.',
+    historicalNote:
+      'Expanded its passive Tesla index allocation substantially following Tesla’s December 2020 addition to the S&P 500 index.',
     brandAccent: '#DC2626',
   },
   state_street: {
     key: 'state_street',
     canonicalName: 'State Street Corporation',
     shortName: 'State Street',
+    organization: 'State Street Global Advisors (SSGA)',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'SPDR ETFs & Institutional Custody',
     headquarters: 'Boston, MA',
     biography:
-      'Global financial institution and sponsor of the SPDR ETF suite (including SPY). Holds substantial passive institutional equity stakes across Tesla and SpaceX disclosed on quarterly SEC Form 13F-HR filings.',
+      'Global institutional custodian and sponsor of the SPDR ETF suite, including the SPDR S&P 500 ETF Trust (SPY). Holds verified multi-billion-dollar Tesla common equity positions reported on quarterly SEC Form 13F-HR filings.',
+    historicalNote:
+      'Core S&P 500 and Nasdaq-linked institutional custodian maintaining continuous quarterly Form 13F-HR disclosures on Tesla, Inc.',
     brandAccent: '#38BDF8',
   },
   fidelity: {
     key: 'fidelity',
     canonicalName: 'Fidelity Management & Research (FMR LLC)',
     shortName: 'Fidelity',
+    organization: 'Fidelity Investments (FMR LLC)',
     ownershipClass: 'institutional_fund',
-    roleOrSector: 'Active & Institutional Growth Funds',
+    roleOrSector: 'Active Mutual Funds & Institutional Asset Manager',
     headquarters: 'Boston, MA',
     biography:
-      'Leading active mutual fund and retirement asset manager. Long-time pre-IPO private investor in SpaceX and major institutional shareholder in both Tesla (TSLA) and SpaceX (SPCX) across flagship Contrafund and Growth strategies.',
+      'Major active and index investment manager holding verified Tesla (NASDAQ: TSLA) positions on SEC Form 13F-HR alongside long-standing institutional SpaceX (NASDAQ: SPCX) positions across flagship funds such as Contrafund and Blue Chip Growth.',
+    historicalNote:
+      'Co-led SpaceX’s landmark $1.0B financing round in January 2015 alongside Alphabet (Google) and has maintained multi-year institutional holdings across both Tesla and SpaceX.',
     brandAccent: '#10B981',
   },
   alphabet: {
     key: 'alphabet',
     canonicalName: 'Alphabet Inc. (Google)',
     shortName: 'Alphabet',
+    organization: 'Alphabet Inc.',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Strategic Corporate Shareholder',
     headquarters: 'Mountain View, CA',
     biography:
-      'Strategic corporate investor that co-led SpaceX’s landmark $1.0B 2015 financing round alongside Fidelity to support Starlink satellite broadband architecture. Retained a substantial post-IPO common equity stake in SpaceX (NASDAQ: SPCX).',
+      'Strategic corporate investor in SpaceX that co-led the landmark $1.0B 2015 equity financing round alongside Fidelity to support global satellite broadband infrastructure (Starlink). Exact post-IPO share count is not itemized in Form 13F.',
+    historicalNote:
+      'Entered SpaceX’s cap table in January 2015 at a reported $12B historical round valuation, remaining a documented long-term strategic backer through SpaceX’s June 12, 2026 Nasdaq IPO.',
     brandAccent: '#60A5FA',
   },
   founders_fund: {
     key: 'founders_fund',
     canonicalName: 'Founders Fund',
     shortName: 'Founders Fund',
+    organization: 'Founders Fund Management, LLC',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Venture Capital & Growth Equity',
     headquarters: 'San Francisco, CA',
     biography:
-      'San Francisco venture capital firm co-founded by Peter Thiel and early SpaceX institutional backer since 2008. Maintained multi-fund conviction across SpaceX growth rounds through its June 12, 2026 NASDAQ IPO.',
+      'San Francisco venture capital firm co-founded by Peter Thiel and the first major institutional venture investor to back SpaceX. Exact current post-IPO shareholding percentage is not publicly disclosed.',
+    historicalNote:
+      'First invested $20M in SpaceX in August 2008 during a pivotal pre-Falcon 1 orbit period and participated in subsequent multi-fund growth rounds ahead of the June 2026 IPO.',
     brandAccent: '#F87171',
   },
   valor_equity: {
     key: 'valor_equity',
     canonicalName: 'Valor Equity Partners',
     shortName: 'Valor Equity',
+    organization: 'Valor Equity Partners',
     ownershipClass: 'institutional_fund',
-    roleOrSector: 'Operational Growth Equity',
+    roleOrSector: 'Operational Growth Private Equity',
     headquarters: 'Chicago, IL',
     biography:
-      'Operational growth private equity firm led by Antonio Gracias and one of the earliest institutional partners to both Tesla and SpaceX, holding a notable post-IPO institutional position in SpaceX (NASDAQ: SPCX).',
+      'Operational growth equity firm led by Antonio Gracias and a long-standing institutional partner to SpaceX across multiple pre-IPO growth rounds. Exact current SpaceX shareholding count is not publicly disclosed.',
+    historicalNote:
+      'Historically an early operational backer of both Tesla (early private rounds, with Antonio Gracias serving on Tesla’s board until 2021) and SpaceX through its June 2026 Nasdaq listing.',
     brandAccent: '#CBD5E1',
   },
   gigafund: {
     key: 'gigafund',
     canonicalName: 'Gigafund',
     shortName: 'Gigafund',
+    organization: 'Gigafund Management',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Deep-Tech Venture Capital',
     headquarters: 'Austin, TX',
     biography:
-      'Venture capital firm co-founded by Luke Nosek and Stephen Oskoui focused on transformational deep-technology companies, holding a concentrated long-term institutional stake in SpaceX (NASDAQ: SPCX).',
+      'Concentrated deep-technology venture capital firm co-founded by Luke Nosek and Stephen Oskoui that backed SpaceX across multiple pre-IPO growth financings. Exact share count is not publicly disclosed.',
+    historicalNote:
+      'Founded in 2017 with a flagship multi-round conviction focus on SpaceX’s reusable launch and Starlink broadband expansion leading up to the June 2026 Nasdaq IPO.',
     brandAccent: '#E5B94C',
   },
   geode: {
     key: 'geode',
     canonicalName: 'Geode Capital Management, LLC',
     shortName: 'Geode Capital',
+    organization: 'Geode Capital Management',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Systematic Index Asset Manager',
     headquarters: 'Boston, MA',
     biography:
-      'Quantitative index asset manager managing Fidelity-branded equity index funds and institutional mandates, holding a verified multi-billion-dollar stake in Tesla, Inc. per SEC Form 13F filings.',
+      'Quantitative equity index asset manager serving as sub-advisor to Fidelity-branded index funds and institutional accounts. Holds a verified multi-billion-dollar stake in Tesla, Inc. disclosed on quarterly SEC Form 13F-HR filings.',
+    historicalNote:
+      'Established as an independent systematic asset manager in 2001; maintains continuous quarterly SEC Form 13F-HR reporting on Tesla (NASDAQ: TSLA).',
     brandAccent: '#94A3B8',
   },
   sequoia: {
     key: 'sequoia',
     canonicalName: 'Sequoia Capital',
     shortName: 'Sequoia Capital',
+    organization: 'Sequoia Capital Operations, LLC',
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Global Venture & Growth Capital',
     headquarters: 'Menlo Park, CA',
     biography:
-      'Premier Silicon Valley venture capital partnership that backed SpaceX across late-stage growth rounds and retained an institutional post-IPO stake in SpaceX (NASDAQ: SPCX).',
+      'Global Silicon Valley venture and growth capital partnership documented as a pre-IPO institutional investor in SpaceX growth rounds. Exact current SpaceX shareholdings are not publicly disclosed.',
+    historicalNote:
+      'Participated in late-stage SpaceX institutional financings (including reported growth allocations from 2019 onward) prior to the June 12, 2026 NASDAQ: SPCX public listing.',
     brandAccent: '#34D399',
   },
 };
@@ -202,10 +250,12 @@ export function getInvestorProfileMeta(investorName: string): InvestorProfileMet
     key,
     canonicalName: investorName,
     shortName: investorName,
+    organization: investorName,
     ownershipClass: 'institutional_fund',
     roleOrSector: 'Institutional Shareholder',
     headquarters: 'United States',
     biography: `${investorName} is a publicly disclosed institutional or beneficial shareholder tracked via official SEC EDGAR filings and corporate ownership reports.`,
+    historicalNote: 'Historical shareholding timeline is updated from verified public filings and reported corporate disclosures.',
     brandAccent: '#94A3B8',
   };
 }
@@ -450,16 +500,19 @@ export function InvestorAvatarMark({
   investorName,
   customImageUrl,
   size = 'md',
+  align = 'center',
 }: {
   investorName: string;
   customImageUrl?: string | null;
   size?: 'sm' | 'md' | 'lg';
+  align?: 'center' | 'left';
 }) {
   const meta = getInvestorProfileMeta(investorName);
   const [imgErr, setImgErr] = useState(false);
 
   const safeCustomUrl = customImageUrl && isSafeMediaUrl(customImageUrl) ? customImageUrl : null;
   const resolvedPhoto = safeCustomUrl || meta.portraitSrc || null;
+  const alignClass = align === 'center' ? 'mx-auto' : '';
 
   useEffect(() => {
     setImgErr(false);
@@ -474,29 +527,33 @@ export function InvestorAvatarMark({
 
   if (resolvedPhoto && !imgErr) {
     if (meta.ownershipClass === 'direct_insider' || size === 'lg' || size === 'sm') {
-      const circleClass =
-        size === 'lg' ? 'h-20 w-20 rounded-xl' : size === 'sm' ? 'h-11 w-11 rounded-lg' : 'h-14 w-14 rounded-xl';
+      const frameClass =
+        size === 'lg'
+          ? 'h-24 w-24 rounded-xl'
+          : size === 'sm'
+          ? 'h-11 w-11 rounded-lg'
+          : 'h-16 w-16 rounded-xl';
       return (
         <div
-          className={`${circleClass} overflow-hidden border border-[#262A36] bg-[#0B0C10] shrink-0 mx-auto`}
+          className={`${frameClass} overflow-hidden border border-[#2A3142] bg-[#0B0C10] shrink-0 ${alignClass}`}
         >
           <img
             src={resolvedPhoto}
-            alt={meta.canonicalName}
+            alt={`${meta.canonicalName} — ${meta.roleOrSector}`}
+            referrerPolicy="no-referrer"
             onError={() => setImgErr(true)}
-            className={`w-full h-full object-cover object-top ${
-              !safeCustomUrl && meta.portraitZoom ? 'scale-125' : ''
-            }`}
+            className="w-full h-full object-cover object-top"
           />
         </div>
       );
     }
 
     return (
-      <div className={`${boxClass} rounded-lg overflow-hidden border border-[#262A36] bg-[#0B0C10] mx-auto`}>
+      <div className={`${boxClass} rounded-lg overflow-hidden border border-[#2A3142] bg-[#0B0C10] shrink-0 ${alignClass}`}>
         <img
           src={resolvedPhoto}
           alt={meta.canonicalName}
+          referrerPolicy="no-referrer"
           onError={() => setImgErr(true)}
           className="w-full h-full object-contain p-1.5"
         />
@@ -507,8 +564,8 @@ export function InvestorAvatarMark({
   return (
     <div
       className={`${
-        size === 'lg' ? 'h-20 w-44' : size === 'sm' ? 'h-11 w-28' : 'h-14 w-full max-w-[144px]'
-      } rounded-lg overflow-hidden border border-[#222632] bg-[#090A0E] mx-auto`}
+        size === 'lg' ? 'h-20 w-44' : size === 'sm' ? 'h-11 w-28' : 'h-14 w-36'
+      } rounded-lg overflow-hidden border border-[#222836] bg-[#090A0E] shrink-0 ${alignClass}`}
     >
       <InstitutionalSvgLogo investorKey={meta.key} />
     </div>

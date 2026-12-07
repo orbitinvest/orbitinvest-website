@@ -525,7 +525,7 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     group: 'Hero Section',
     label: 'Hero Pillar 1 Title',
     description: 'First institutional trust highlight under the hero.',
-    defaultValue: 'Public & Private Separation',
+    defaultValue: 'Dual Public Equity Architecture (TSLA & SPCX)',
   },
   {
     key: 'visitor.hero.highlight_1_body',
@@ -533,7 +533,7 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     group: 'Hero Section',
     label: 'Hero Pillar 1 Text',
     description: 'Description underneath Hero Pillar 1.',
-    defaultValue: 'Clear accounting separation between publicly traded Tesla (TSLA) equity and private SpaceX developments.',
+    defaultValue: 'Transparent institutional research and accounting across publicly traded Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX · Nasdaq-100).',
     multiline: true,
   },
   {
@@ -577,25 +577,25 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     surface: 'visitor',
     group: 'Investment Opportunities & Strategies',
     label: 'Opportunities Section Eyebrow',
-    description: 'Label above the Tesla Investment heading.',
-    defaultValue: 'Tesla Investment',
+    description: 'Label above the Tesla & SpaceX Investments heading.',
+    defaultValue: 'Tesla & SpaceX Investments',
   },
   {
     key: 'visitor.opportunities.title',
     surface: 'visitor',
     group: 'Investment Opportunities & Strategies',
     label: 'Opportunities Section Headline',
-    description: 'Main heading for the Tesla Investment section.',
-    defaultValue: 'Tesla, Inc. (NASDAQ: TSLA) Investment',
+    description: 'Main heading for the Tesla & SpaceX Equity Mandates section.',
+    defaultValue: 'Tesla & SpaceX Equity Mandates',
   },
   {
     key: 'visitor.opportunities.subtitle',
     surface: 'visitor',
     group: 'Investment Opportunities & Strategies',
     label: 'Opportunities Section Subtitle',
-    description: 'Explanatory paragraph underneath the Tesla Investment headline.',
+    description: 'Explanatory paragraph underneath the Tesla & SpaceX Equity Mandates headline.',
     defaultValue:
-      'Direct participation in Tesla equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.',
+      'Direct participation in Tesla (NASDAQ: TSLA) and SpaceX (NASDAQ: SPCX) equity with transparent mandate terms, clear fee structure, and explicit risk disclosures. Enter your preferred capital amount and proceed directly to verified deposit submission.',
     multiline: true,
   },
   {
@@ -620,8 +620,8 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     surface: 'visitor',
     group: 'Investment Opportunities & Strategies',
     label: 'Category 02 Title (SpaceX)',
-    description: 'Heading for Category 02 SpaceX Private Market section.',
-    defaultValue: '02 · SpaceX Private Market Access',
+    description: 'Heading for Category 02 SpaceX Equity section.',
+    defaultValue: '02 · SpaceX Public Equity Access (NASDAQ: SPCX)',
   },
   {
     key: 'visitor.opportunities.cat2_subtitle',
@@ -629,7 +629,7 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     group: 'Investment Opportunities & Strategies',
     label: 'Category 02 Subtitle',
     description: 'Explanatory text under Category 02 SpaceX heading.',
-    defaultValue: 'Structured participation informed by verified private valuation rounds, Starlink milestones, and launch cadence.',
+    defaultValue: 'Direct public-market exposure tracked against official SEC filings, NASDAQ: SPCX market pricing, Starlink milestones, and launch cadence.',
     multiline: true,
   },
   {
@@ -699,7 +699,7 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     label: 'Intelligence Hub Subtitle',
     description: 'Paragraph beneath the Market Intelligence headline.',
     defaultValue:
-      'Review real-time market pricing, official SEC EDGAR filings, SpaceX private valuation disclosures, and corporate developments.',
+      'Review real-time market pricing, official SEC EDGAR filings, SpaceX (NASDAQ: SPCX) Nasdaq-100 disclosures, and corporate developments.',
     multiline: true,
   },
   {
@@ -715,8 +715,8 @@ export const CMS_FIELD_REGISTRY: CmsFieldDefinition[] = [
     surface: 'visitor',
     group: 'Intelligence & Major Investors',
     label: 'Major Investors Headline',
-    description: 'Main heading for the Major Investors section.',
-    defaultValue: 'Notable Institutional & Private Backers',
+    description: 'Main heading for the combined Major Investors section.',
+    defaultValue: 'MAJOR INVESTORS – TESLA & SPACEX',
   },
   {
     key: 'visitor.investors.subtitle',
@@ -1559,7 +1559,7 @@ export const CMS_BLOCK_GROUPS: CmsBlockGroupDef[] = [
       { id: 'market.tesla_chart', groupId: 'market_intelligence_modules', label: 'Chart A: Tesla Live Stock Chart (NASDAQ: TSLA)', description: 'Full-width interactive Tesla candlestick & line chart.', category: 'market', defaultVisible: true },
       { id: 'market.spacex_chart', groupId: 'market_intelligence_modules', label: 'Chart B: SpaceX Live Stock Chart (NASDAQ: SPCX)', description: 'Full-width interactive SpaceX IPO & post-IPO chart.', category: 'market', defaultVisible: true },
       { id: 'market.combined_chart', groupId: 'market_intelligence_modules', label: 'Chart C: Combined Tesla & SpaceX Comparison Chart', description: 'Full-width dual-company indexed performance chart.', category: 'market', defaultVisible: true },
-      { id: 'market.investors_directory', groupId: 'market_intelligence_modules', label: 'Module: Major Investors & Shareholders Directory', description: 'Verified shareholders table & ownership history inside Market Centre.', category: 'market', defaultVisible: true },
+      { id: 'market.investors_directory', groupId: 'market_intelligence_modules', label: 'Module: MAJOR INVESTORS – TESLA & SPACEX', description: 'Unified Tesla & SpaceX major investors directory with company filters and verified vs historical disclosures.', category: 'market', defaultVisible: true },
       { id: 'market.strategy_charts', groupId: 'market_intelligence_modules', label: 'Module: 8 Interactive Strategy Performance Charts', description: 'Backtest performance charts for all eight investment strategies.', category: 'market', defaultVisible: true },
       { id: 'market.sec_filings_fx', groupId: 'market_intelligence_modules', label: 'Module: SEC EDGAR Filings, IPO Cards & Live FX Desk', description: 'Official regulatory filings, IPO facts, and multi-currency converter.', category: 'market', defaultVisible: true },
     ],
@@ -1666,7 +1666,7 @@ export const CMS_BLOCK_GROUPS: CmsBlockGroupDef[] = [
       { id: 'feature.announcement_banners', groupId: 'platform_features_and_tests', label: 'Top Promotional Announcement Banners', description: 'Master toggle for visitor, customer, and admin top banners.', category: 'features_tests', defaultVisible: true },
       { id: 'feature.live_market_stream', groupId: 'platform_features_and_tests', label: 'Real-Time SSE Price Stream', description: 'Live server-sent market quote streaming updates.', category: 'features_tests', defaultVisible: true },
       { id: 'feature.test_promo_option_a', groupId: 'platform_features_and_tests', label: 'Test Item A: Institutional Research Preview Strip', description: 'Optional promotional test strip — can be switched ON or OFF independently of Test Item B.', category: 'features_tests', defaultVisible: false },
-      { id: 'feature.test_promo_option_b', groupId: 'platform_features_and_tests', label: 'Test Item B: Private Aerospace Briefing Callout', description: 'Alternative optional callout — stays visible/functional independently when Test Item A is OFF.', category: 'features_tests', defaultVisible: false },
+      { id: 'feature.test_promo_option_b', groupId: 'platform_features_and_tests', label: 'Test Item B: SpaceX (NASDAQ: SPCX) Aerospace Briefing Callout', description: 'Alternative optional callout — stays visible/functional independently when Test Item A is OFF.', category: 'features_tests', defaultVisible: false },
     ],
   },
 ];

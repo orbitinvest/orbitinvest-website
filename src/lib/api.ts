@@ -61,6 +61,20 @@ export function formatCurrency(val: number | null | undefined): string {
   }).format(safe);
 }
 
+/**
+ * Formats a verified market price (must be strictly positive and finite).
+ * Never substitutes "$0.00" when live or cached market data is unavailable.
+ */
+export function formatMarketPrice(
+  val: number | null | undefined,
+  fallback = 'Unavailable'
+): string {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+    return fallback;
+  }
+  return formatCurrency(val);
+}
+
 export function formatMoneyWithCurrency(
   val: number | null | undefined,
   currencyCode = 'USD'

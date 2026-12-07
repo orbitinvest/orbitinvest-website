@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { emitIdempotentNotification } from './notificationService';
 
 export interface FirebaseAuthResult {
   user: User;
@@ -158,6 +159,18 @@ export async function firebaseRegisterWithEmail(params: {
     await updateProfile(cred.user, { displayName: params.fullName.trim() }).catch(() => {});
   }
   const idToken = await cred.user.getIdToken(false);
+  void emitIdempotentNotification({
+    userId: cred.user.uid,
+    eventType: 'account_registered',
+    entityId: cred.user.uid,
+    title: 'Welcome to ORBITINVEST',
+    message:
+      'Your ORBITINVEST investor account has been created. Complete email verification to unlock deposits, investments, and tier rewards.',
+    severity: 'info',
+    category: 'account',
+    actionTab: 'overview',
+    sendEmail: false,
+  }).catch(() => {});
   return { user: cred.user, idToken };
 }
 

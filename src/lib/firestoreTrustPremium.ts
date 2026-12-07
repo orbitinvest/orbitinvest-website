@@ -2,6 +2,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   query,
   serverTimestamp,
@@ -10,6 +11,10 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import {
+  CustomerRewardFrequency,
+  CustomerRewardTier,
+  CustomerRewardType,
+  CustomerTierRewardSummary,
   DailyCheckInEntryRecord,
   DailyShakeConfigClient,
   DailyShakeEntryRecord,
@@ -21,6 +26,7 @@ import {
   OrbitXpTransactionRecord,
   RewardCreditStatus,
   RewardTransactionRecord,
+  TierRewardClaimRecord,
   TrustPremiumBenefitRecord,
   TrustPremiumCampaignRecord,
   TrustPremiumConfigClient,
@@ -39,6 +45,12 @@ import {
   shiftCalendarDate,
 } from './orbitMath';
 import { generateSafeFirestoreId, timestampToIso } from './firestoreFinancials';
+import {
+  computeRewardPeriodKey,
+  computeTierRewardForCustomer,
+  normalizeCustomerRewardsConfig,
+  resolveEffectiveCustomerRewardTier,
+} from './tierRewards';
 
 export interface ExtendedTrustPremiumOverview extends TrustPremiumOverviewPayload {
   lessonDocIds: Record<number, string>;
@@ -165,6 +177,14 @@ function computeNextTierInfo(
 export async function fetchCustomerTrustPremiumOverview(
   uid: string
 ): Promise<ExtendedTrustPremiumOverview> {
+  const readFresh = async (ref: ReturnType<typeof doc>) => {
+    try {
+      return await getDocFromServer(ref);
+    } catch {
+      return await getDoc(ref).catch(() => null);
+    }
+  };
+
   const [
     cfgSnap,
     memSnap,
@@ -175,6 +195,8 @@ export async function fetchCustomerTrustPremiumOverview(
     checkInsSnap,
     shakeCfgSnap,
     shakeEntriesSnap,
+    tierRewardsCfgSnap,
+    tierRewardClaimsSnap,
     memPaymentsSnap,
     rewardTxSnap,
     lessonsSnap,
@@ -192,8 +214,8 @@ export async function fetchCustomerTrustPremiumOverview(
     combinedSnap,
     stratSnap,
   ] = await Promise.all([
-    getDoc(doc(db, 'trustPremiumConfig', 'default')).catch(() => null),
-    getDoc(doc(db, 'trustPremiumMemberships', uid)).catch(() => null),
+    readFresh(doc(db, 'trustPremiumConfig', 'default')),
+    readFresh(doc(db, 'trustPremiumMemberships', uid)),
     getDocs(collection(db, 'trustPremiumBenefits')).catch(() => null),
     getDoc(doc(db, 'orbitXpAccounts', uid)).catch(() => null),
     getDocs(query(collection(db, 'orbitXpTransactions'), where('userId', '==', uid))).catch(() => null),
@@ -201,6 +223,8 @@ export async function fetchCustomerTrustPremiumOverview(
     getDocs(query(collection(db, 'dailyCheckIns'), where('userId', '==', uid))).catch(() => null),
     getDoc(doc(db, 'dailyShakeConfig', 'default')).catch(() => null),
     getDocs(query(collection(db, 'dailyShakeEntries'), where('userId', '==', uid))).catch(() => null),
+    readFresh(doc(db, 'customerRewardsConfig', 'default')),
+    getDocs(query(collection(db, 'tierRewardClaims'), where('userId', '==', uid))).catch(() => null),
     getDocs(query(collection(db, 'membershipPayments'), where('userId', '==', uid))).catch(() => null),
     getDocs(query(collection(db, 'rewardTransactions'), where('userId', '==', uid))).catch(() => null),
     getDocs(query(collection(db, 'trustPremiumLessons'), where('isEnabled', '==', true))).catch(() => null),
@@ -451,6 +475,30 @@ export async function fetchCustomerTrustPremiumOverview(
         customerEmail: typeof t.customerEmail === 'string' ? t.customerEmail : undefined,
         source: (t.source || 'daily_checkin') as RewardTransactionRecord['source'],
         sourceRefId: String(t.sourceRefId || ''),
+        customerTier:
+          t.customerTier === 'REGULAR' ||
+          t.customerTier === 'BRONZE' ||
+          t.customerTier === 'SILVER' ||
+          t.customerTier === 'GOLD'
+            ? (t.customerTier as CustomerRewardTier)
+            : null,
+        rewardType:
+          t.rewardType === 'fixed_cash' ||
+          t.rewardType === 'percentage_bonus' ||
+          t.rewardType === 'points_xp'
+            ? (t.rewardType as CustomerRewardType)
+            : null,
+        rewardFrequency:
+          t.rewardFrequency === 'daily' ||
+          t.rewardFrequency === 'weekly' ||
+          t.rewardFrequency === 'monthly' ||
+          t.rewardFrequency === 'per_qualifying_event'
+            ? (t.rewardFrequency as CustomerRewardFrequency)
+            : null,
+        rewardValue: typeof t.rewardValue === 'number' ? t.rewardValue : null,
+        periodKey: typeof t.periodKey === 'string' ? t.periodKey : null,
+        transactionReference:
+          typeof t.transactionReference === 'string' ? t.transactionReference : null,
         cashAmountCents: Math.max(0, Math.round(Number(t.cashAmountCents || 0))),
         creditStatus: (t.creditStatus || 'pending_authorization') as RewardCreditStatus,
         description: String(t.description || ''),
@@ -605,6 +653,79 @@ export async function fetchCustomerTrustPremiumOverview(
         ? getSecondsUntilNextCalendarDay(now, shakeConfig.timezone)
         : 0,
     history: shakeHistory,
+  };
+
+  // SYSTEM 4: PERMANENT AUTOMATED TIER-BASED CUSTOMER REWARDS (Regular < Bronze < Silver < Gold)
+  const rawTierRewardsCfg = tierRewardsCfgSnap?.exists()
+    ? (tierRewardsCfgSnap.data() as Record<string, unknown>)
+    : null;
+  const tierRewardsConfig = normalizeCustomerRewardsConfig(rawTierRewardsCfg);
+  const effectiveRewardTier = resolveEffectiveCustomerRewardTier({
+    currentTier,
+    status,
+    isManualOverride,
+    manualOverrideTier: memData?.manualOverrideTier,
+  });
+  const computedTierReward = computeTierRewardForCustomer({
+    tier: effectiveRewardTier,
+    config: tierRewardsConfig,
+    qualifyingBaseCents: qualifyingCents,
+  });
+  const currentTierPeriodKey = computeRewardPeriodKey(
+    tierRewardsConfig.rewardFrequency,
+    now,
+    tierRewardsConfig.timezone,
+  );
+  const tierClaimHistory: TierRewardClaimRecord[] = (tierRewardClaimsSnap?.docs || [])
+    .map((d) => {
+      const c = d.data();
+      return {
+        id: String(c.id || d.id),
+        userId: String(c.userId || uid),
+        customerEmail: typeof c.customerEmail === 'string' ? c.customerEmail : undefined,
+        customerTier: (c.customerTier || 'REGULAR') as CustomerRewardTier,
+        rewardType: (c.rewardType || 'fixed_cash') as CustomerRewardType,
+        rewardFrequency: (c.rewardFrequency || 'daily') as CustomerRewardFrequency,
+        configuredValue: Math.max(0, Math.round(Number(c.configuredValue ?? 0))),
+        cashAmountCents: Math.max(0, Math.round(Number(c.cashAmountCents ?? 0))),
+        xpAwarded: Math.max(0, Math.round(Number(c.xpAwarded ?? 0))),
+        periodKey: String(c.periodKey || ''),
+        transactionReference: String(c.transactionReference || d.id),
+        rewardTxId: typeof c.rewardTxId === 'string' ? c.rewardTxId : null,
+        creditStatus: (c.creditStatus || 'pending_authorization') as RewardCreditStatus,
+        description: String(c.description || ''),
+        createdAt: timestampToIso(c.createdAt) || nowIso,
+        creditedAt: c.authorizedAt ? timestampToIso(c.authorizedAt) : null,
+      };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const alreadyClaimedCurrentPeriod =
+    tierRewardsConfig.rewardFrequency !== 'per_qualifying_event' &&
+    tierClaimHistory.some(
+      (c) =>
+        c.rewardFrequency === tierRewardsConfig.rewardFrequency &&
+        c.periodKey === currentTierPeriodKey,
+    );
+
+  const tierRewards: CustomerTierRewardSummary = {
+    config: tierRewardsConfig,
+    effectiveTier: effectiveRewardTier,
+    applicableValue: computedTierReward.configuredValue,
+    applicableCashCents: computedTierReward.cashAmountCents,
+    applicableXp: computedTierReward.xpAwarded,
+    applicableLabel: computedTierReward.label,
+    currentPeriodKey: currentTierPeriodKey,
+    alreadyClaimedCurrentPeriod,
+    totalCashEarnedCents: tierClaimHistory.reduce((s, c) => s + c.cashAmountCents, 0),
+    pendingCashCents: tierClaimHistory
+      .filter((c) => c.creditStatus === 'pending_authorization')
+      .reduce((s, c) => s + c.cashAmountCents, 0),
+    creditedCashCents: tierClaimHistory
+      .filter((c) => c.creditStatus === 'credited')
+      .reduce((s, c) => s + c.cashAmountCents, 0),
+    totalXpEarned: tierClaimHistory.reduce((s, c) => s + c.xpAwarded, 0),
+    claimHistory: tierClaimHistory,
   };
 
   // Lesson completions & lessons (preserved)
@@ -808,6 +929,7 @@ export async function fetchCustomerTrustPremiumOverview(
     },
     dailyCheckIn,
     dailyShake,
+    tierRewards,
     membershipPayments,
     rewardTransactions,
     lessons,
@@ -919,6 +1041,63 @@ export async function performCustomerDailyShake(): Promise<{
     cashAmountCents: Number(body.cashAmountCents || 0),
     creditStatus:
       body.creditStatus === 'pending_authorization' ? 'pending_authorization' : 'no_prize',
+  };
+}
+
+/**
+ * Server-validated Automated Tier-Based Customer Reward Claim
+ */
+export async function claimCustomerTierReward(params?: {
+  qualifyingEventRef?: string;
+}): Promise<{
+  claimId: string;
+  rewardTxId: string;
+  customerTier: CustomerRewardTier;
+  rewardType: CustomerRewardType;
+  rewardFrequency: CustomerRewardFrequency;
+  configuredValue: number;
+  cashAmountCents: number;
+  xpAwarded: number;
+  periodKey: string;
+  transactionReference: string;
+  creditStatus: 'pending_authorization' | 'zero_reward';
+  label: string;
+  description: string;
+}> {
+  const token = await getFreshBearerToken();
+  const res = await fetch('/api/rewards/tier-reward', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      qualifyingEventRef: params?.qualifyingEventRef,
+    }),
+  });
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(
+      typeof body.error === 'string'
+        ? body.error
+        : 'Unable to process your tier-based customer reward claim.',
+    );
+  }
+  return {
+    claimId: String(body.claimId || ''),
+    rewardTxId: String(body.rewardTxId || ''),
+    customerTier: (body.customerTier || 'REGULAR') as CustomerRewardTier,
+    rewardType: (body.rewardType || 'fixed_cash') as CustomerRewardType,
+    rewardFrequency: (body.rewardFrequency || 'daily') as CustomerRewardFrequency,
+    configuredValue: Number(body.configuredValue || 0),
+    cashAmountCents: Number(body.cashAmountCents || 0),
+    xpAwarded: Number(body.xpAwarded || 0),
+    periodKey: String(body.periodKey || ''),
+    transactionReference: String(body.transactionReference || ''),
+    creditStatus:
+      body.creditStatus === 'pending_authorization' ? 'pending_authorization' : 'zero_reward',
+    label: String(body.label || 'Customer Tier Reward'),
+    description: String(body.description || ''),
   };
 }
 
