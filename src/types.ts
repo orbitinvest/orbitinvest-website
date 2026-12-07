@@ -1,15 +1,31 @@
 export type LanguageCode =
   | 'en'
-  | 'fr'
   | 'es'
-  | 'pt'
+  | 'fr'
   | 'de'
-  | 'ar'
+  | 'pt'
+  | 'ru'
+  | 'it'
+  | 'nl'
+  | 'pl'
+  | 'uk'
   | 'zh-CN'
   | 'hi'
-  | 'yo'
-  | 'ha'
-  | 'ig';
+  | 'bn'
+  | 'ur'
+  | 'ja'
+  | 'id'
+  | 'vi'
+  | 'ko'
+  | 'th'
+  | 'tr'
+  | 'ar'
+  | 'fa'
+  | 'he'
+  | 'sw'
+  | 'am'
+  | 'ta'
+  | 'ms';
 
 export type VerificationStatus =
   | 'verified'
@@ -104,6 +120,8 @@ export interface CustomerUser {
   status: 'active' | 'suspended';
   preferredLanguage: LanguageCode;
   withdrawalAccessApproved?: boolean;
+  withdrawalApprovedAt?: string | null;
+  withdrawalApprovedBy?: string | null;
   withdrawalAccessUpdatedAt?: string | null;
   withdrawalAccessUpdatedBy?: string | null;
   withdrawalAccessNote?: string | null;
@@ -237,10 +255,70 @@ export interface TransactionRecord {
   customer_name?: string;
 }
 
+export type NotificationCategory =
+  | 'financial'
+  | 'security'
+  | 'rewards'
+  | 'investments'
+  | 'support'
+  | 'account'
+  | 'announcement';
+
+export type NotificationEventType =
+  | 'account_registered'
+  | 'email_verified'
+  | 'deposit_submitted'
+  | 'deposit_approved'
+  | 'deposit_rejected'
+  | 'balance_credited'
+  | 'withdrawal_requested'
+  | 'withdrawal_access_approved'
+  | 'withdrawal_access_revoked'
+  | 'withdrawal_approved'
+  | 'withdrawal_completed'
+  | 'withdrawal_rejected'
+  | 'investment_created'
+  | 'investment_approved'
+  | 'investment_completed'
+  | 'investment_rejected'
+  | 'reward_claimed'
+  | 'reward_credited'
+  | 'reward_declined'
+  | 'membership_payment_submitted'
+  | 'membership_upgraded'
+  | 'membership_rejected'
+  | 'account_adjustment'
+  | 'account_status_changed'
+  | 'security_alert'
+  | 'password_reset'
+  | 'platform_announcement'
+  | 'support_ticket_created'
+  | 'support_reply';
+
+export type NotificationActionTab =
+  | 'overview'
+  | 'deposit'
+  | 'withdrawals'
+  | 'investments'
+  | 'transactions'
+  | 'trust_premium'
+  | 'support';
+
+export type NotificationDeliveryStatus =
+  | 'delivered'
+  | 'failed'
+  | 'not_configured'
+  | 'skipped'
+  | 'pending';
+
+export type NotificationTargetTier = 'ALL' | 'REGULAR' | 'BRONZE' | 'SILVER' | 'GOLD';
+
 export interface NotificationRecord {
   id: number;
   docId?: string;
+  sourceCollection?: 'notifications' | 'trustPremiumNotifications';
   user_id: number | null;
+  user_uid?: string | null;
   is_broadcast?: boolean;
   title: string;
   message: string;
@@ -251,6 +329,86 @@ export interface NotificationRecord {
   severity: 'info' | 'success' | 'warning' | 'error';
   is_read: number;
   created_at: string;
+  read_at?: string | null;
+  event_id?: string | null;
+  event_type?: NotificationEventType | null;
+  category?: NotificationCategory | null;
+  target_tier?: NotificationTargetTier | null;
+  action_tab?: NotificationActionTab | null;
+  related_entity_type?: string | null;
+  related_entity_id?: string | null;
+  transaction_reference?: string | null;
+  amount_cents?: number | null;
+  currency?: string | null;
+  in_app_status?: NotificationDeliveryStatus | null;
+  email_status?: NotificationDeliveryStatus | null;
+  push_status?: NotificationDeliveryStatus | null;
+}
+
+export interface NotificationTemplateRecord {
+  id: string;
+  eventType: NotificationEventType;
+  label: string;
+  category: NotificationCategory;
+  severity: 'info' | 'success' | 'warning' | 'error';
+  titleTemplate: string;
+  messageTemplate: string;
+  actionTab: NotificationActionTab;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  pushEnabled: boolean;
+  isEnabled: boolean;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface NotificationSettingsRecord {
+  id: string;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  pushEnabled: boolean;
+  maxEmailRetries: number;
+  financialEnabled: boolean;
+  securityEnabled: boolean;
+  rewardsEnabled: boolean;
+  investmentsEnabled: boolean;
+  supportEnabled: boolean;
+  accountEnabled: boolean;
+  announcementsEnabled: boolean;
+  updatedBy?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface CustomerNotificationPreferences {
+  userId: string;
+  inAppEnabled: boolean;
+  emailEnabled: boolean;
+  pushEnabled: boolean;
+  financialAlerts: boolean;
+  securityAlerts: boolean;
+  rewardAlerts: boolean;
+  marketingAnnouncements: boolean;
+  updatedAt?: string | null;
+}
+
+export interface NotificationDeliveryLogRecord {
+  id: string;
+  notificationId: string;
+  eventId?: string | null;
+  userId?: string | null;
+  recipientEmail?: string | null;
+  eventType: string;
+  category: NotificationCategory;
+  channel: 'in_app' | 'email' | 'push';
+  provider: 'firestore' | 'resend' | 'smtp' | 'web_push' | 'none';
+  status: NotificationDeliveryStatus;
+  attempts: number;
+  errorReason?: string | null;
+  titleSnapshot?: string | null;
+  messageSnapshot?: string | null;
+  language?: LanguageCode | null;
+  createdAt: string;
+  updatedAt?: string | null;
 }
 
 export interface CustomerSupportTicketRecord {
@@ -684,7 +842,32 @@ export interface IntelligencePayload {
   investorOwnershipHistory?: InvestorOwnershipHistoryRecord[];
   combinedPresets?: CombinedAllocationPresetRecord[];
   strategyProfiles?: StrategyProfileRecord[];
+  strategyMarkets?: Record<string, StrategyMarketFeedRecord>;
   syncedAt?: string;
+}
+
+export interface StrategyMarketPoint {
+  date: string;
+  close: number;
+}
+
+export interface StrategyMarketFeedRecord {
+  strategyCode: string;
+  symbol: string;
+  exchange: string;
+  benchmarkName: string;
+  rationale: string;
+  visualStyle: 'ink' | 'gold';
+  currency: string;
+  price: number | null;
+  previousClose: number | null;
+  change: number | null;
+  percentChange: number | null;
+  provider: string;
+  status: 'live' | 'syncing' | 'unavailable';
+  fetchedAt: string | null;
+  error?: string;
+  series: StrategyMarketPoint[];
 }
 
 export interface CompanyIpoInfoRecord {
@@ -1065,12 +1248,78 @@ export interface DailyShakeSummary {
   history: DailyShakeEntryRecord[];
 }
 
+export type CustomerRewardTier = 'REGULAR' | 'BRONZE' | 'SILVER' | 'GOLD';
+
+export type CustomerRewardType = 'fixed_cash' | 'percentage_bonus' | 'points_xp';
+
+export type CustomerRewardFrequency = 'daily' | 'weekly' | 'monthly' | 'per_qualifying_event';
+
+export interface CustomerRewardsConfigClient {
+  id: string;
+  isEnabled: boolean;
+  rewardType: CustomerRewardType;
+  rewardFrequency: CustomerRewardFrequency;
+  currency: string;
+  timezone: string;
+  regularRewardValue: number;
+  bronzeRewardValue: number;
+  silverRewardValue: number;
+  goldRewardValue: number;
+  regularLabel: string;
+  bronzeLabel: string;
+  silverLabel: string;
+  goldLabel: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface TierRewardClaimRecord {
+  id: string;
+  userId: string;
+  customerEmail?: string;
+  customerTier: CustomerRewardTier;
+  rewardType: CustomerRewardType;
+  rewardFrequency: CustomerRewardFrequency;
+  configuredValue: number;
+  cashAmountCents: number;
+  xpAwarded: number;
+  periodKey: string;
+  transactionReference: string;
+  rewardTxId?: string | null;
+  creditStatus: RewardCreditStatus;
+  description: string;
+  createdAt: string;
+  creditedAt?: string | null;
+}
+
+export interface CustomerTierRewardSummary {
+  config: CustomerRewardsConfigClient;
+  effectiveTier: CustomerRewardTier;
+  applicableValue: number;
+  applicableCashCents: number;
+  applicableXp: number;
+  applicableLabel: string;
+  currentPeriodKey: string;
+  alreadyClaimedCurrentPeriod: boolean;
+  totalCashEarnedCents: number;
+  pendingCashCents: number;
+  creditedCashCents: number;
+  totalXpEarned: number;
+  claimHistory: TierRewardClaimRecord[];
+}
+
 export interface RewardTransactionRecord {
   id: string;
   userId: string;
   customerEmail?: string;
-  source: 'daily_checkin' | 'daily_shake' | 'admin_reward_adjustment';
+  source: 'daily_checkin' | 'daily_shake' | 'tier_reward' | 'admin_reward_adjustment';
   sourceRefId: string;
+  customerTier?: CustomerRewardTier | null;
+  rewardType?: CustomerRewardType | null;
+  rewardFrequency?: CustomerRewardFrequency | null;
+  rewardValue?: number | null;
+  periodKey?: string | null;
+  transactionReference?: string | null;
   cashAmountCents: number;
   creditStatus: RewardCreditStatus;
   description: string;
@@ -1309,6 +1558,7 @@ export interface TrustPremiumOverviewPayload {
   };
   dailyCheckIn: DailyCheckInSummary;
   dailyShake: DailyShakeSummary;
+  tierRewards: CustomerTierRewardSummary;
   membershipPayments: MembershipPaymentRecord[];
   rewardTransactions: RewardTransactionRecord[];
   lessons: TrustPremiumLessonRecord[];

@@ -15,3 +15,22 @@ body {
   color: #f1f5f9;
   font-family: var(--font-sans);
 }
+
+/* RTL Layout Safeguards for Arabic (ar), Persian (fa), Hebrew (he), and Urdu (ur) */
+[dir="rtl"] .font-mono,
+[dir="rtl"] .tabular-nums {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+[dir="rtl"] input[type="email"],
+[dir="rtl"] input[type="url"],
+[dir="rtl"] input[type="tel"],
+[dir="rtl"] input[type="number"] {
+  direction: ltr;
+  text-align: right;
+}
+
+[dir="rtl"] .recharts-wrapper {
+  direction: ltr;
+}

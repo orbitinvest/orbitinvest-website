@@ -32,13 +32,16 @@ import {
   syncVerifiedUserProfileToFirestore,
   verifyFirebaseAdminAccess,
 } from './lib/firestoreStore';
+import { Sparkles } from 'lucide-react';
 import { Homepage } from './components/Homepage';
 import { GlobalVisualEditor } from './components/GlobalVisualEditor';
-import { OrbitAssistantDrawer } from './components/OrbitAssistantDrawer';
+import { AssistantKey, OrbitAssistantDrawer } from './components/OrbitAssistantDrawer';
 import { CmsProvider } from './lib/cmsContext';
 import { SiteMediaSlotConfig } from './lib/mediaRegistry';
 import { useI18n } from './lib/i18n';
 import { AutoDomTranslator } from './components/AutoDomTranslator';
+
+import { OrbitInvestWordmark } from './components/BrandMarks';
 
 const AuthModal = React.lazy(() =>
   import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
@@ -53,8 +56,9 @@ const AdminPortal = React.lazy(() =>
 function PortalLoadingFallback() {
   return (
     <div className="min-h-screen bg-[#060D1F] text-slate-200 flex items-center justify-center p-6">
-      <div className="rounded-xl border border-[#1E3158] bg-[#0B152C] px-6 py-4 text-xs font-medium text-amber-300">
-        Loading ORBITINVEST workspace...
+      <div className="rounded-xl border border-[#1E3158] bg-[#0B152C] px-8 py-6 flex flex-col items-center gap-4 text-xs font-medium text-amber-300">
+        <OrbitInvestWordmark slotKey="logo_main" size="xl" />
+        <span>Loading ORBITINVEST workspace...</span>
       </div>
     </div>
   );
@@ -131,6 +135,7 @@ export default function App() {
 
   const [visualEditorOpen, setVisualEditorOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantInitialKey, setAssistantInitialKey] = useState<AssistantKey>('orbit_ai');
   const { language, applySyncedUserLanguage, registerLanguagePersistHandler } = useI18n();
   const languageRef = useRef<LanguageCode>(language);
   useEffect(() => {
@@ -162,6 +167,45 @@ export default function App() {
     };
   }, []);
 
+  const applyIntelligenceUpdate = useCallback((incoming: IntelligencePayload | null | undefined) => {
+    if (!incoming) return;
+    setIntelligence((prev) => {
+      if (!prev) return incoming;
+      const incomingTslaPrice = incoming.teslaMarket?.quote?.price;
+      const prevTslaPrice = prev.teslaMarket?.quote?.price;
+      const keepPrevTesla =
+        (typeof incomingTslaPrice !== 'number' || !Number.isFinite(incomingTslaPrice) || incomingTslaPrice <= 0) &&
+        typeof prevTslaPrice === 'number' &&
+        Number.isFinite(prevTslaPrice) &&
+        prevTslaPrice > 0;
+
+      const incomingSpcxPrice = incoming.spacexMarket?.quote?.price;
+      const prevSpcxPrice = prev.spacexMarket?.quote?.price;
+      const keepPrevSpacex =
+        (typeof incomingSpcxPrice !== 'number' || !Number.isFinite(incomingSpcxPrice) || incomingSpcxPrice <= 0) &&
+        typeof prevSpcxPrice === 'number' &&
+        Number.isFinite(prevSpcxPrice) &&
+        prevSpcxPrice > 0;
+
+      return {
+        ...prev,
+        ...incoming,
+        majorInvestors: Array.isArray(incoming.majorInvestors)
+          ? incoming.majorInvestors
+          : prev.majorInvestors || [],
+        investorOwnershipHistory: Array.isArray(incoming.investorOwnershipHistory)
+          ? incoming.investorOwnershipHistory
+          : prev.investorOwnershipHistory || [],
+        profiles: Array.isArray(incoming.profiles) ? incoming.profiles : prev.profiles || [],
+        currencyRates: Array.isArray(incoming.currencyRates)
+          ? incoming.currencyRates
+          : prev.currencyRates || [],
+        teslaMarket: keepPrevTesla ? prev.teslaMarket : incoming.teslaMarket || prev.teslaMarket,
+        spacexMarket: keepPrevSpacex ? prev.spacexMarket : incoming.spacexMarket || prev.spacexMarket,
+      };
+    });
+  }, []);
+
   const fetchPublicBootstrap = useCallback(async () => {
     const [bootResult, intelResult, authStatusResult] = await Promise.allSettled([
       loadPublicBootstrapState(),
@@ -173,7 +217,7 @@ export default function App() {
       const b = bootResult.value;
       setSettings({
         ...b.settings,
-        logo_filename: b.logoDataUrl || b.settings.logo_filename,
+        logo_filename: null,
       });
       if (b.plans.length > 0) setPlans(b.plans);
       if (b.combinedPresets.length > 0) setCombinedPresets(b.combinedPresets);
@@ -187,13 +231,13 @@ export default function App() {
     }
 
     if (intelResult.status === 'fulfilled' && intelResult.value) {
-      setIntelligence(intelResult.value);
+      applyIntelligenceUpdate(intelResult.value);
     }
 
     if (authStatusResult.status === 'fulfilled' && typeof authStatusResult.value?.emailDeliveryConfigured === 'boolean') {
       setEmailDeliveryConfigured(authStatusResult.value.emailDeliveryConfigured);
     }
-  }, []);
+  }, [applyIntelligenceUpdate]);
 
   useEffect(() => {
     void testConnection();
@@ -210,33 +254,80 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Real-time Server-Sent Events synchronization stream for Tesla & SpaceX market intelligence
+  // Real-time Server-Sent Events synchronization stream + 60s fallback polling + fast startup retry for Tesla & SpaceX market prices
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
+    let cancelled = false;
+    let retryTimer: number | null = null;
     let source: EventSource | null = null;
-    try {
-      source = new EventSource('/api/public/market/stream');
-      source.addEventListener('intelligence', (evt) => {
-        try {
-          const parsed = JSON.parse((evt as MessageEvent).data) as IntelligencePayload & {
-            intelligence?: IntelligencePayload;
-          };
-          if (parsed.intelligence) {
-            setIntelligence(parsed.intelligence);
-          } else if (parsed.teslaMarket || parsed.profiles) {
-            setIntelligence(parsed);
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        source = new EventSource('/api/public/market/stream');
+        source.addEventListener('intelligence', (evt) => {
+          try {
+            const parsed = JSON.parse((evt as MessageEvent).data) as IntelligencePayload & {
+              intelligence?: IntelligencePayload;
+            };
+            if (parsed.intelligence) {
+              applyIntelligenceUpdate(parsed.intelligence);
+            } else if (parsed.teslaMarket || parsed.profiles) {
+              applyIntelligenceUpdate(parsed);
+            }
+          } catch {
+            // ignore malformed SSE chunk
           }
-        } catch {
-          // ignore malformed SSE chunk
-        }
-      });
-    } catch {
-      // fallback safely to initial fetch
+        });
+      } catch {
+        // fallback safely to polling
+      }
     }
-    return () => {
-      source?.close();
+
+    const refreshVerifiedQuotes = async (attempt = 0) => {
+      try {
+        const latest = await apiRequest<IntelligencePayload>('/api/public/intelligence');
+        if (cancelled) return;
+        applyIntelligenceUpdate(latest);
+        const tslaOk =
+          typeof latest?.teslaMarket?.quote?.price === 'number' &&
+          Number.isFinite(latest.teslaMarket.quote.price) &&
+          latest.teslaMarket.quote.price > 0;
+        const spcxOk =
+          typeof latest?.spacexMarket?.quote?.price === 'number' &&
+          Number.isFinite(latest.spacexMarket.quote.price) &&
+          latest.spacexMarket.quote.price > 0;
+        if ((!tslaOk || !spcxOk) && attempt < 2) {
+          retryTimer = window.setTimeout(() => void refreshVerifiedQuotes(attempt + 1), 3500);
+        }
+      } catch {
+        if (!cancelled && attempt < 2) {
+          retryTimer = window.setTimeout(() => void refreshVerifiedQuotes(attempt + 1), 3500);
+        }
+      }
     };
-  }, []);
+
+    // Bounded fast startup check in case the initial bootstrap call raced backend cache warmup
+    retryTimer = window.setTimeout(() => {
+      if (!cancelled) void refreshVerifiedQuotes(0);
+    }, 3000);
+
+    const pollInterval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void apiRequest<IntelligencePayload>('/api/public/intelligence')
+        .then((latest) => {
+          if (!cancelled) applyIntelligenceUpdate(latest);
+        })
+        .catch(() => {
+          // retain last verified cached market quote on transient network error
+        });
+    }, 60_000);
+
+    return () => {
+      cancelled = true;
+      source?.close();
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      window.clearInterval(pollInterval);
+    };
+  }, [applyIntelligenceUpdate]);
 
   const handleAdminVerified = useCallback((check: FirebaseAdminCheckResult) => {
     setAdminCheck(check);
@@ -417,7 +508,7 @@ export default function App() {
 
   return (
     <CmsProvider siteContent={siteContent} siteFeatures={siteFeatures} mediaSlots={siteMediaSlots}>
-      <AutoDomTranslator enabled={view !== 'admin' && !visualEditorOpen} />
+      <AutoDomTranslator enabled={!visualEditorOpen} />
       {view === 'home' && (
         <Homepage
           settings={settings}
@@ -523,6 +614,7 @@ export default function App() {
               setVisualEditorOpen(true);
             }}
             onOpenCopilot={() => {
+              setAssistantInitialKey('orbit_admin_copilot');
               setAssistantOpen(true);
             }}
           />
@@ -565,19 +657,35 @@ export default function App() {
         />
       )}
 
-      {view === 'admin' && isAdminAuthorized && (
-        <OrbitAssistantDrawer
-          isOpen={assistantOpen}
-          canUseAdminCopilot={isAdminAuthorized}
-          pageContext={{
-            view,
-            language,
-            isAdminAuthorized,
-            isSuperAdmin,
+      {!assistantOpen && view !== 'admin' && (
+        <button
+          type="button"
+          onClick={() => {
+            setAssistantInitialKey(view === 'customer' ? 'orbit_intelligence' : 'orbit_ai');
+            setAssistantOpen(true);
           }}
-          onClose={() => setAssistantOpen(false)}
-        />
+          aria-label="Open ORBIT AI Assistant"
+          className="fixed bottom-5 end-5 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-[#060D1F] text-xs font-bold shadow-lg shadow-amber-500/20 border border-amber-300/60 cursor-pointer"
+        >
+          <Sparkles className="h-4 w-4" />
+          <span>{view === 'customer' ? 'ORBIT AI & Research' : 'ORBIT AI Guide'}</span>
+        </button>
       )}
+
+      <OrbitAssistantDrawer
+        isOpen={assistantOpen}
+        initialAssistant={assistantInitialKey}
+        canUseIntelligence={Boolean(firebaseUser)}
+        canUseAdminCopilot={isAdminAuthorized && isSuperAdmin}
+        pageContext={{
+          view,
+          language,
+          isAuthenticated: Boolean(firebaseUser),
+          isAdminAuthorized,
+          isSuperAdmin,
+        }}
+        onClose={() => setAssistantOpen(false)}
+      />
     </CmsProvider>
   );
 }
